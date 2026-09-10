@@ -68,31 +68,48 @@ func (s *Store) ExtendLease(ctx context.Context, tx *sql.Tx, jobID string, attem
 // recording failure details and clearing the lease. ok=false means the
 // fence (running, attempt) no longer matches.
 func (s *Store) FinishJob(ctx context.Context, tx *sql.Tx, jobID string, attempt int, state, failureKind string, exitCode *int, errMsg string) (bool, error) {
+	now := s.now()
+	if ok, err := archiveAttempt(ctx, tx, jobID, attempt, state, failureKind, exitCode, errMsg, now); err != nil || !ok {
+		return false, err
+	}
 	res, err := tx.ExecContext(ctx,
 		`UPDATE jobs SET state = ?, failure_kind = ?, exit_code = ?, error = ?, lease_expires_at = NULL, finished_at = ?
 		 WHERE id = ? AND state = ? AND attempt = ?`,
-		state, nullStr(failureKind), exitCode, nullStr(errMsg), s.now(), jobID, JobRunning, attempt)
+		state, nullStr(failureKind), exitCode, nullStr(errMsg), now, jobID, JobRunning, attempt)
 	if err != nil {
 		return false, fmt.Errorf("store: finish job %s: %w", jobID, err)
 	}
-	n, _ := res.RowsAffected()
-	return n == 1, nil
+	return appliedAttemptTransition(res, jobID)
 }
 
 // RequeueJob puts a running job at the given attempt back at the queue
 // tail for another claim: state queued, no runner, no lease, attempt kept
 // (the next claim increments it). ok=false means the fence no longer
 // matches.
-func (s *Store) RequeueJob(ctx context.Context, tx *sql.Tx, jobID string, attempt int, errMsg string) (bool, error) {
+func (s *Store) RequeueJob(ctx context.Context, tx *sql.Tx, jobID string, attempt int, failureKind string, exitCode *int, errMsg string) (bool, error) {
+	now := s.now()
+	if ok, err := archiveAttempt(ctx, tx, jobID, attempt, JobFailed, failureKind, exitCode, errMsg, now); err != nil || !ok {
+		return false, err
+	}
 	res, err := tx.ExecContext(ctx,
 		`UPDATE jobs SET state = ?, runner_id = NULL, lease_expires_at = NULL, started_at = NULL, error = ?, queued_at = ?
 		 WHERE id = ? AND state = ? AND attempt = ?`,
-		JobQueued, nullStr(errMsg), s.now(), jobID, JobRunning, attempt)
+		JobQueued, nullStr(errMsg), now, jobID, JobRunning, attempt)
 	if err != nil {
 		return false, fmt.Errorf("store: requeue job %s: %w", jobID, err)
 	}
-	n, _ := res.RowsAffected()
-	return n == 1, nil
+	return appliedAttemptTransition(res, jobID)
+}
+
+func appliedAttemptTransition(res sql.Result, jobID string) (bool, error) {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if n != 1 {
+		return false, fmt.Errorf("store: job %s changed after attempt archival", jobID)
+	}
+	return true, nil
 }
 
 // TransitionPendingJob moves a pending job to queued (refreshing queued_at)

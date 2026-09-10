@@ -407,7 +407,7 @@ func (s *Scheduler) Complete(ctx context.Context, jobID string, attempt int, res
 			}
 		case retryable(res.FailureKind) && attempt < job.MaxAttempts && job.CancelRequestedAt == 0:
 			// A job whose cancel is pending never gets another attempt.
-			if _, err := s.st.RequeueJob(ctx, tx, jobID, attempt, res.Error); err != nil {
+			if _, err := s.st.RequeueJob(ctx, tx, jobID, attempt, res.FailureKind, res.ExitCode, res.Error); err != nil {
 				return err
 			}
 			tr.enter(store.JobQueued)

@@ -84,6 +84,7 @@ func New(st *store.Store, cfg Config) *Server {
 	api.HandleFunc("GET /api/runs/{id}/events", s.handleListEvents)
 	api.HandleFunc("GET /api/runs/{id}/source", s.handleGetSource)
 	api.HandleFunc("GET /api/jobs/{id}", s.handleGetJob)
+	api.HandleFunc("GET /api/jobs/{id}/attempts", s.handleListJobAttempts)
 	api.HandleFunc("GET /api/jobs/{id}/logs", s.handleGetLogs)
 	api.HandleFunc("GET /api/jobs/{id}/artifacts", s.handleListArtifacts)
 	api.HandleFunc("GET /api/jobs/{id}/artifacts/{path...}", s.handleGetArtifact)
@@ -348,6 +349,20 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, toJobJSON(job))
+}
+
+func (s *Server) handleListJobAttempts(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, err := s.st.GetJob(r.Context(), s.st.Reader(), id); err != nil {
+		s.storeError(w, r, err, "job")
+		return
+	}
+	attempts, err := s.st.ListJobAttempts(r.Context(), s.st.Reader(), id)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"attempts": attempts})
 }
 
 func (s *Server) handleListRunners(w http.ResponseWriter, r *http.Request) {

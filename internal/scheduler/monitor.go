@@ -52,7 +52,7 @@ func (s *Scheduler) Tick(ctx context.Context) (TickReport, error) {
 				msg += " (runner " + job.RunnerID + ")"
 			}
 			if retryable(store.FailureLostRunner) && job.Attempt < job.MaxAttempts && job.CancelRequestedAt == 0 {
-				if _, err := s.st.RequeueJob(ctx, tx, job.ID, job.Attempt, msg); err != nil {
+				if _, err := s.st.RequeueJob(ctx, tx, job.ID, job.Attempt, store.FailureLostRunner, nil, msg); err != nil {
 					return err
 				}
 				tr.enter(store.JobQueued)
