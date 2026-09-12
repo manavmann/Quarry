@@ -9,9 +9,8 @@ test-docker`.
 
 ## Failure kinds
 
-A failed attempt carries exactly one `failure_kind`. Retry eligibility is
-decided by the kind alone (`scheduler.retryable`) — never by who
-reported it or how many times.
+A failed attempt carries exactly one `failure_kind`. The automatic retry
+policy classifies failures by kind in `scheduler.retryable`.
 
 | kind          | who decides           | meaning                                  | retried below `max_attempts` |
 |---------------|-----------------------|------------------------------------------|------------------------------|
@@ -25,11 +24,15 @@ reported it or how many times.
 every job when the run is submitted. A retry keeps the job's `attempt`
 number until the next claim increments it, so attempt numbers count
 claims, not failures. A runner cannot report `lost_runner` itself; the
-server rejects it with 400. A job with a cancel pending is never retried,
+server rejects it with 400. A job with a cancel pending is never retried automatically,
 whatever kind it fails with.
 
 Pinned by `scheduler/monitor_test.go:TestRetryableIsDecidedByFailureKindOnly`
 and `scheduler/scheduler_test.go:TestCompleteRejectsBadResult`.
+
+A user can manually retry an eligible failed job, including an exit-code
+failure. The run's cancellation state and dependency graph also govern
+that request. See [the retry protocol](protocol.md#post-apijobsidretry-user-api).
 
 ## Scenarios
 

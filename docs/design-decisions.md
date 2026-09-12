@@ -157,10 +157,10 @@ for its temp-and-rename — and buys retries, exact `Content-Length` for
 readers of unknown size (multipart source bundles), and `local`'s
 "nothing stored on failure" semantics unchanged.
 
-## 8. Retry eligibility is a function of `failure_kind` alone
+## 8. Automatic retry eligibility starts with `failure_kind`
 
 **Decision.** `scheduler.retryable(kind)` is the single place that says
-whether a failed attempt may be claimed again: `infra` and `lost_runner`
+whether a failed attempt may be claimed again automatically: `infra` and `lost_runner`
 yes, `exit_code`, `timeout` and `cancelled` no — and only while
 `attempt < max_attempts` and no cancel is pending. `max_attempts` counts
 claims (the attempt number is bumped on claim, kept on requeue), is

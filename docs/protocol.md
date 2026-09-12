@@ -35,6 +35,7 @@ stateDiagram-v2
     running --> failed : monitor — lease expired at max_attempts or cancel pending — lost_runner
     running --> cancelled : heartbeat cancel (user) → complete failed(cancelled)
     running --> failed : heartbeat cancel (timeout backstop) → complete failed(cancelled), stored as timeout
+    failed --> queued : manual retry → grant one additional attempt
 
     succeeded --> [*]
     failed --> [*]
@@ -49,11 +50,10 @@ stateDiagram-v2
     end note
 ```
 
-Edges out of `running` are the whole retry story: only `infra` (reported
-by the runner) and `lost_runner` (decided by the monitor) go back to
-`queued`, and only below `max_attempts` with no cancel pending. Both
-`running → queued` edges keep the attempt number; the next claim
-increments it, which is what fences the previous holder out.
+Automatic retry only handles `infra` (reported by the runner) and
+`lost_runner` (decided by the monitor), below `max_attempts` with no
+cancel pending. Manual retry starts from `failed`. Every path back to
+`queued` keeps the attempt number until the next claim increments it.
 
 ## Endpoints
 
@@ -332,7 +332,7 @@ Cancels a run, in one transaction (`scheduler.CancelRun`):
    finalization: the run is `cancelled` at once when nothing was running,
    otherwise it stays `running` until the last attempt reports.
 
-A job with a cancel pending is never requeued, whatever it reports and
+A job with a cancel pending is never requeued automatically, whatever it reports and
 whether or not its lease expires. Responses: `202` with the run and jobs
 as stored, `404` unknown run, `409` run already finished. Repeating the
 call while attempts wind down is a no-op `202`.
@@ -366,6 +366,20 @@ The attempt number advances on the next claim. Runner writes for the
 previous attempt are fenced while queued and during the replacement
 attempt. Unkeyed concurrent requests yield one accepted transition
 while the others conflict.
+
+An optional `Idempotency-Key` header accepts one value of 8–128 ASCII
+letters, digits, dots, underscores, colons, or hyphens. Keys are scoped
+to the retry operation within a control-plane database. The request
+fingerprint identifies the target job. Reusing a key for another job
+returns `409`; reusing it for the same job replays the original status
+and response body, including after a restart or after the retry finishes.
+The replay describes the accepted retry. Use `GET /api/jobs/{id}` for
+current state.
+
+The accepted retry and its response receipt commit together in SQLite.
+Rejected requests and transactions that roll back leave no receipt.
+The database retains successful keys for its lifetime with no automatic
+expiry. Use a fresh key for each separate operator decision to retry.
 
 ### `GET /api/jobs/{id}/attempts` (user API)
 
@@ -553,13 +567,13 @@ Reassignment latency with defaults is TTL (30 s) + up to one tick (5 s)
 
 ## Retries
 
-- `max_attempts` bounds the number of claims. Only `infra` and
-  `lost_runner` failures retry (`scheduler.retryable` is the single
-  decision point); `exit_code`, `timeout` and `cancelled` do not — a
-  failing test is not flakiness the platform should hide.
+- `max_attempts` bounds the number of claims. Automatic retry handles
+  `infra` (runner) and `lost_runner` (monitor) failures through
+  `scheduler.retryable`. A user can manually retry eligible failed jobs
+  with `POST /api/jobs/{id}/retry`.
 - `max_attempts` is `QUARRY_MAX_ATTEMPTS` (default `3`), stamped on every
   job at submission.
-- A job with a cancel pending is never requeued: an `infra` report or a
+- A job with a cancel pending is never requeued automatically: an `infra` report or a
   lease expiry on it is terminal (`failed(infra)` / `failed(lost_runner)`)
   whatever the attempt number.
 - Lease TTL is `QUARRY_LEASE_TTL` (default `30s`); runners heartbeat every

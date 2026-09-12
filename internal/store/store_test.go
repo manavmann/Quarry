@@ -38,10 +38,10 @@ func TestMigrateFreshDB(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	v, err := s.SchemaVersion(ctx)
-	if err != nil || v != 6 {
-		t.Fatalf("SchemaVersion = %d, %v; want 6", v, err)
+	if err != nil || v != 7 {
+		t.Fatalf("SchemaVersion = %d, %v; want 7", v, err)
 	}
-	for _, tbl := range []string{"runs", "jobs", "job_deps", "runners", "events", "log_chunks", "artifacts", "job_attempts"} {
+	for _, tbl := range []string{"runs", "jobs", "job_deps", "runners", "events", "log_chunks", "artifacts", "job_attempts", "idempotency_records"} {
 		var n int
 		if err := s.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, tbl).Scan(&n); err != nil || n != 1 {
 			t.Errorf("table %s missing (n=%d, err=%v)", tbl, n, err)
