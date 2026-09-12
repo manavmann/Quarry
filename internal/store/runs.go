@@ -66,6 +66,7 @@ func (s *Store) CreateRun(ctx context.Context, tx *sql.Tx, run *Run, jobs []Job,
 			return fmt.Errorf("store: CreateRun: job #%d needs ID and Name", i)
 		}
 		j.RunID = run.ID
+		j.Position = int64(i + 1)
 		if j.State == "" {
 			j.State = JobPending
 		}
@@ -78,11 +79,11 @@ func (s *Store) CreateRun(ctx context.Context, tx *sql.Tx, run *Run, jobs []Job,
 		ids[j.ID] = true
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO jobs (id, run_id, name, spec_json, state, attempt, max_attempts, runner_id, lease_expires_at,
-			                   failure_kind, exit_code, error, queued_at, started_at, finished_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			                   failure_kind, exit_code, error, queued_at, started_at, finished_at, position)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			j.ID, j.RunID, j.Name, string(j.SpecJSON), j.State, j.Attempt, j.MaxAttempts, nullStr(j.RunnerID),
 			nullMillis(j.LeaseExpiresAt), nullStr(j.FailureKind), j.ExitCode, nullStr(j.Error),
-			j.QueuedAt, nullMillis(j.StartedAt), nullMillis(j.FinishedAt),
+			j.QueuedAt, nullMillis(j.StartedAt), nullMillis(j.FinishedAt), j.Position,
 		); err != nil {
 			return fmt.Errorf("store: insert job %s: %w", j.Name, err)
 		}
@@ -103,12 +104,12 @@ func (s *Store) CreateRun(ctx context.Context, tx *sql.Tx, run *Run, jobs []Job,
 
 const runCols = `id, source_key, pipeline_yaml, commit_sha, ref, trigger, state, created_at, started_at, finished_at`
 
-func scanRun(row interface{ Scan(...any) error }) (*Run, error) {
+func scanRun(row rowScanner, extra ...any) (*Run, error) {
 	var r Run
 	var sha, ref sql.NullString
 	var started, finished sql.NullInt64
-	if err := row.Scan(&r.ID, &r.SourceKey, &r.PipelineYAML, &sha, &ref, &r.Trigger, &r.State,
-		&r.CreatedAt, &started, &finished); err != nil {
+	fields := []any{&r.ID, &r.SourceKey, &r.PipelineYAML, &sha, &ref, &r.Trigger, &r.State, &r.CreatedAt, &started, &finished}
+	if err := row.Scan(append(fields, extra...)...); err != nil {
 		return nil, err
 	}
 	r.CommitSHA, r.Ref = sha.String, ref.String
@@ -150,7 +151,7 @@ func (s *Store) ListRuns(ctx context.Context, q Querier, limit int) ([]Run, erro
 }
 
 const jobCols = `id, run_id, name, spec_json, state, attempt, max_attempts, runner_id, lease_expires_at,
-	failure_kind, exit_code, error, queued_at, started_at, finished_at, cancel_requested_at, cancel_reason, last_heartbeat_at`
+	failure_kind, exit_code, error, queued_at, started_at, finished_at, cancel_requested_at, cancel_reason, last_heartbeat_at, position`
 
 func scanJob(row interface{ Scan(...any) error }) (*Job, error) {
 	var j Job
@@ -158,7 +159,7 @@ func scanJob(row interface{ Scan(...any) error }) (*Job, error) {
 	var runner, failure, errMsg, cancelReason sql.NullString
 	var lease, exit, started, finished, cancelAt, heartbeat sql.NullInt64
 	if err := row.Scan(&j.ID, &j.RunID, &j.Name, &spec, &j.State, &j.Attempt, &j.MaxAttempts, &runner, &lease,
-		&failure, &exit, &errMsg, &j.QueuedAt, &started, &finished, &cancelAt, &cancelReason, &heartbeat); err != nil {
+		&failure, &exit, &errMsg, &j.QueuedAt, &started, &finished, &cancelAt, &cancelReason, &heartbeat, &j.Position); err != nil {
 		return nil, err
 	}
 	j.SpecJSON = []byte(spec)

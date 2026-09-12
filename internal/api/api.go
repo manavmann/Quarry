@@ -12,11 +12,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"gopkg.in/yaml.v3"
 	"io"
 	"log/slog"
 	"mime"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"quarry/internal/artifact"
@@ -80,6 +80,7 @@ func New(st *store.Store, cfg Config) *Server {
 	api.HandleFunc("POST /api/runs", s.handleSubmitRun)
 	api.HandleFunc("GET /api/runs", s.handleListRuns)
 	api.HandleFunc("GET /api/runs/{id}", s.handleGetRun)
+	api.HandleFunc("GET /api/runs/{id}/jobs", s.handleListJobs)
 	api.HandleFunc("POST /api/runs/{id}/cancel", s.handleCancelRun)
 	api.HandleFunc("GET /api/runs/{id}/events", s.handleListEvents)
 	api.HandleFunc("GET /api/runs/{id}/source", s.handleGetSource)
@@ -90,6 +91,8 @@ func New(st *store.Store, cfg Config) *Server {
 	api.HandleFunc("GET /api/jobs/{id}/artifacts", s.handleListArtifacts)
 	api.HandleFunc("GET /api/jobs/{id}/artifacts/{path...}", s.handleGetArtifact)
 	api.HandleFunc("GET /api/runners", s.handleListRunners)
+	api.HandleFunc("GET /api/runners/{id}/jobs", s.handleRunnerJobs)
+	api.HandleFunc("GET /api/overview", s.handleOverview)
 	api.HandleFunc("POST /api/runner/register", s.handleRegister)
 	api.HandleFunc("POST /api/runner/claim", s.handleClaim)
 	api.HandleFunc("POST /api/runner/heartbeat", s.handleHeartbeat)
@@ -256,28 +259,6 @@ func (s *Server) readMultipartSubmit(w http.ResponseWriter, r *http.Request, run
 	return src, stored, nil
 }
 
-func (s *Server) handleListRuns(w http.ResponseWriter, r *http.Request) {
-	limit := 50
-	if v := r.URL.Query().Get("limit"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 0 {
-			writeError(w, r, http.StatusBadRequest, "limit must be a non-negative integer")
-			return
-		}
-		limit = n
-	}
-	runs, err := s.st.ListRuns(r.Context(), s.st.Reader(), limit)
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	out := make([]runJSON, 0, len(runs))
-	for i := range runs {
-		out = append(out, toRunJSON(&runs[i]))
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"runs": out})
-}
-
 func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	run, err := s.st.GetRun(r.Context(), s.st.Reader(), id)
@@ -285,7 +266,7 @@ func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 		s.storeError(w, r, err, "run")
 		return
 	}
-	jobs, err := s.st.ListJobs(r.Context(), s.st.Reader(), id)
+	jobs, err := s.st.PageJobs(r.Context(), id, "", store.PageKey{}, defaultPageSize+1)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -308,39 +289,12 @@ func (s *Server) handleCancelRun(w http.ResponseWriter, r *http.Request) {
 		s.storeError(w, r, err, "run")
 		return
 	}
-	jobs, err := s.st.ListJobs(r.Context(), s.st.Reader(), id)
+	jobs, err := s.st.PageJobs(r.Context(), id, "", store.PageKey{}, defaultPageSize+1)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, runDetail(run, jobs))
-}
-
-func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if _, err := s.st.GetRun(r.Context(), s.st.Reader(), id); err != nil {
-		s.storeError(w, r, err, "run")
-		return
-	}
-	var after int64
-	if v := r.URL.Query().Get("after"); v != "" {
-		n, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || n < 0 {
-			writeError(w, r, http.StatusBadRequest, "after must be a non-negative integer")
-			return
-		}
-		after = n
-	}
-	evs, err := s.st.ListEvents(r.Context(), s.st.Reader(), id, after, 0)
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	out := make([]eventJSON, 0, len(evs))
-	for i := range evs {
-		out = append(out, toEventJSON(&evs[i]))
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"events": out})
 }
 
 func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
@@ -352,36 +306,11 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toJobJSON(job))
 }
 
-func (s *Server) handleListJobAttempts(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if _, err := s.st.GetJob(r.Context(), s.st.Reader(), id); err != nil {
-		s.storeError(w, r, err, "job")
-		return
-	}
-	attempts, err := s.st.ListJobAttempts(r.Context(), s.st.Reader(), id)
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"attempts": attempts})
-}
-
-func (s *Server) handleListRunners(w http.ResponseWriter, r *http.Request) {
-	rs, err := s.st.ListRunners(r.Context(), s.st.Reader())
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	out := make([]runnerJSON, 0, len(rs))
-	for i := range rs {
-		out = append(out, toRunnerJSON(&rs[i]))
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"runners": out})
-}
-
 // ---- JSON shapes -------------------------------------------------------
 
 type runJSON struct {
+	Name       string `json:"name,omitempty"`
+	JobCount   int    `json:"job_count"`
 	ID         string `json:"id"`
 	State      string `json:"state"`
 	Trigger    string `json:"trigger"`
@@ -420,6 +349,7 @@ type eventJSON struct {
 }
 
 type runnerJSON struct {
+	ActiveJobs   int               `json:"active_jobs"`
 	ID           string            `json:"id"`
 	Name         string            `json:"name"`
 	Labels       map[string]string `json:"labels"`
@@ -431,7 +361,11 @@ type runnerJSON struct {
 }
 
 func toRunJSON(r *store.Run) runJSON {
-	return runJSON{ID: r.ID, State: r.State, Trigger: r.Trigger, CommitSHA: r.CommitSHA, Ref: r.Ref,
+	var meta struct {
+		Name string `yaml:"name"`
+	}
+	_ = yaml.Unmarshal([]byte(r.PipelineYAML), &meta)
+	return runJSON{Name: meta.Name, ID: r.ID, State: r.State, Trigger: r.Trigger, CommitSHA: r.CommitSHA, Ref: r.Ref,
 		CreatedAt: r.CreatedAt, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt}
 }
 
@@ -459,11 +393,9 @@ func toRunnerJSON(r *store.Runner) runnerJSON {
 // runDetail is the GET /api/runs/{id} and POST /api/runs body: the run plus
 // a summary of each job.
 func runDetail(run *store.Run, jobs []store.Job) map[string]any {
-	js := make([]jobJSON, 0, len(jobs))
-	for i := range jobs {
-		js = append(js, toJobJSON(&jobs[i]))
-	}
-	return map[string]any{"run": toRunJSON(run), "jobs": js}
+	result := jobPage(jobs, defaultPageSize, runJobsScope(run.ID))
+	return map[string]any{"run": toRunJSON(run), "jobs": result.Items,
+		"jobs_next_cursor": result.Next, "jobs_has_more": result.More}
 }
 
 // ---- helpers -----------------------------------------------------------

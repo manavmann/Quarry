@@ -318,7 +318,10 @@ func (a *App) logsCmd() *cobra.Command {
 					}
 				}
 				after = l.Next
-				if !follow || (terminal && len(l.Chunks) == 0) {
+				if l.HasMore {
+					continue
+				}
+				if !follow || (attempt > 0 && l.Complete) || (terminal && len(l.Chunks) == 0) {
 					return nil
 				}
 				if err := sleep(ctx, a.interval); err != nil {

@@ -50,8 +50,9 @@ type Job struct {
 
 // RunDetail is GET /api/runs/{id} and the POST /api/runs response.
 type RunDetail struct {
-	Run  Run   `json:"run"`
-	Jobs []Job `json:"jobs"`
+	Run      Run    `json:"run"`
+	Jobs     []Job  `json:"jobs"`
+	JobsNext string `json:"jobs_next_cursor"`
 }
 
 // Event is one row of GET /api/runs/{id}/events.
@@ -84,9 +85,11 @@ type LogChunk struct {
 // Logs is the GET /api/jobs/{id}/logs body; Next is the cursor to pass as
 // after= on the following read.
 type Logs struct {
-	Attempt int        `json:"attempt"`
-	Chunks  []LogChunk `json:"chunks"`
-	Next    int64      `json:"next"`
+	Attempt  int        `json:"attempt"`
+	Chunks   []LogChunk `json:"chunks"`
+	Next     int64      `json:"next"`
+	HasMore  bool       `json:"has_more"`
+	Complete bool       `json:"complete"`
 }
 
 // Terminal states, as the server reports them.
@@ -252,15 +255,34 @@ func (c *Client) Submit(ctx context.Context, body func() (io.ReadCloser, string,
 	if err := c.do(ctx, http.MethodPost, "/api/runs", body, &d); err != nil {
 		return nil, err
 	}
-	return &d, nil
+	return c.completeRunDetail(ctx, &d)
 }
 
 func (c *Client) ListRuns(ctx context.Context, limit int) ([]Run, error) {
-	var out struct {
-		Runs []Run `json:"runs"`
+	var runs []Run
+	cursor := ""
+	for {
+		size := 200
+		if limit != 0 {
+			size = min(size, limit-len(runs))
+		}
+		q := url.Values{"limit": {strconv.Itoa(size)}}
+		if cursor != "" {
+			q.Set("cursor", cursor)
+		}
+		var out struct {
+			Runs []Run  `json:"runs"`
+			Next string `json:"next_cursor"`
+		}
+		if err := c.do(ctx, http.MethodGet, "/api/runs?"+q.Encode(), nil, &out); err != nil {
+			return nil, err
+		}
+		runs = append(runs, out.Runs...)
+		if out.Next == "" || (limit > 0 && len(runs) >= limit) {
+			return runs, nil
+		}
+		cursor = out.Next
 	}
-	err := c.do(ctx, http.MethodGet, "/api/runs?limit="+strconv.Itoa(limit), nil, &out)
-	return out.Runs, err
 }
 
 func (c *Client) GetRun(ctx context.Context, id string) (*RunDetail, error) {
@@ -268,7 +290,23 @@ func (c *Client) GetRun(ctx context.Context, id string) (*RunDetail, error) {
 	if err := c.do(ctx, http.MethodGet, "/api/runs/"+url.PathEscape(id), nil, &d); err != nil {
 		return nil, err
 	}
-	return &d, nil
+	return c.completeRunDetail(ctx, &d)
+}
+
+func (c *Client) completeRunDetail(ctx context.Context, d *RunDetail) (*RunDetail, error) {
+	for d.JobsNext != "" {
+		var out struct {
+			Items []Job  `json:"items"`
+			Next  string `json:"next_cursor"`
+		}
+		path := "/api/runs/" + url.PathEscape(d.Run.ID) + "/jobs?cursor=" + url.QueryEscape(d.JobsNext)
+		if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+			return nil, err
+		}
+		d.Jobs = append(d.Jobs, out.Items...)
+		d.JobsNext = out.Next
+	}
+	return d, nil
 }
 
 func (c *Client) GetJob(ctx context.Context, id string) (*Job, error) {
@@ -292,19 +330,42 @@ func (c *Client) GetLogs(ctx context.Context, jobID string, attempt int, after i
 }
 
 func (c *Client) ListEvents(ctx context.Context, runID string, after int64) ([]Event, error) {
-	var out struct {
-		Events []Event `json:"events"`
+	path := "/api/runs/" + url.PathEscape(runID) + "/events"
+	next := "?after=" + strconv.FormatInt(after, 10)
+	var rows []Event
+	for {
+		var out struct {
+			Events []Event `json:"events"`
+			Next   string  `json:"next_cursor"`
+		}
+		if err := c.do(ctx, http.MethodGet, path+next, nil, &out); err != nil {
+			return nil, err
+		}
+		rows = append(rows, out.Events...)
+		if out.Next == "" {
+			return rows, nil
+		}
+		next = "?cursor=" + url.QueryEscape(out.Next)
 	}
-	err := c.do(ctx, http.MethodGet, "/api/runs/"+url.PathEscape(runID)+"/events?after="+strconv.FormatInt(after, 10), nil, &out)
-	return out.Events, err
 }
 
 func (c *Client) ListRunners(ctx context.Context) ([]Runner, error) {
-	var out struct {
-		Runners []Runner `json:"runners"`
+	var rows []Runner
+	next := ""
+	for {
+		var out struct {
+			Runners []Runner `json:"runners"`
+			Next    string   `json:"next_cursor"`
+		}
+		if err := c.do(ctx, http.MethodGet, "/api/runners"+next, nil, &out); err != nil {
+			return nil, err
+		}
+		rows = append(rows, out.Runners...)
+		if out.Next == "" {
+			return rows, nil
+		}
+		next = "?cursor=" + url.QueryEscape(out.Next)
 	}
-	err := c.do(ctx, http.MethodGet, "/api/runners", nil, &out)
-	return out.Runners, err
 }
 
 // Cancel asks the server to cancel a run: jobs that have not started are

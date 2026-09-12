@@ -35,13 +35,18 @@ func archiveAttempt(ctx context.Context, tx *sql.Tx, jobID string, attempt int, 
 
 // ListJobAttempts returns the executing and archived attempts, newest first.
 func (s *Store) ListJobAttempts(ctx context.Context, q Querier, jobID string) ([]JobAttempt, error) {
+	return s.PageJobAttempts(ctx, q, jobID, 0, -1)
+}
+
+// PageJobAttempts returns a bounded page below the supplied attempt number.
+func (s *Store) PageJobAttempts(ctx context.Context, q Querier, jobID string, before int64, limit int) ([]JobAttempt, error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT attempt, state, runner_id, started_at, finished_at, failure_kind, exit_code, error
-		FROM job_attempts WHERE job_id = ?
+		FROM job_attempts WHERE job_id = ? AND (? = 0 OR attempt < ?)
 		UNION ALL
 		SELECT attempt, state, runner_id, started_at, NULL, NULL, NULL, NULL
-		FROM jobs WHERE id = ? AND state = ? AND attempt > 0
-		ORDER BY attempt DESC`, jobID, jobID, JobRunning)
+		FROM jobs WHERE id = ? AND state = ? AND attempt > 0 AND (? = 0 OR attempt < ?)
+		ORDER BY attempt DESC LIMIT ?`, jobID, before, before, jobID, JobRunning, before, before, limit)
 	if err != nil {
 		return nil, fmt.Errorf("store: list attempts for %s: %w", jobID, err)
 	}

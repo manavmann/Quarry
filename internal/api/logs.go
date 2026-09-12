@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"errors"
 	"net/http"
 	"strconv"
@@ -30,8 +31,11 @@ type logsRequest struct {
 }
 
 type logsResponse struct {
-	Attempt int            `json:"attempt"`
-	Chunks  []logChunkJSON `json:"chunks"`
+	page[logChunkJSON]
+	Complete  bool           `json:"complete"`
+	Truncated bool           `json:"truncated"`
+	Attempt   int            `json:"attempt"`
+	Chunks    []logChunkJSON `json:"chunks"`
 	// Next is the cursor to pass as after= to read what follows: the last
 	// seq returned, or the after= that was asked for when nothing was.
 	Next int64 `json:"next"`
@@ -71,38 +75,72 @@ func (s *Server) handleAppendLogs(w http.ResponseWriter, r *http.Request) {
 // handleGetLogs returns the chunks of one attempt with seq > after, in seq
 // order. attempt= defaults to the job's current attempt.
 func (s *Server) handleGetLogs(w http.ResponseWriter, r *http.Request) {
-	job, err := s.st.GetJob(r.Context(), s.st.Reader(), r.PathValue("id"))
+	ctx := r.Context()
+	id := r.PathValue("id")
+	job, err := s.st.GetJob(ctx, s.st.Reader(), id)
 	if err != nil {
 		s.storeError(w, r, err, "job")
 		return
 	}
 	attempt := job.Attempt
-	if v := r.URL.Query().Get("attempt"); v != "" {
-		n, err := strconv.Atoi(v)
+	if raw := r.URL.Query().Get("attempt"); raw != "" {
+		n, err := strconv.Atoi(raw)
 		if err != nil || n <= 0 {
 			writeError(w, r, http.StatusBadRequest, "attempt must be a positive integer")
 			return
 		}
 		attempt = n
 	}
-	var after int64
-	if v := r.URL.Query().Get("after"); v != "" {
-		n, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || n < 0 {
-			writeError(w, r, http.StatusBadRequest, "after must be a non-negative integer")
-			return
-		}
-		after = n
-	}
-	chunks, err := s.st.ListLogChunks(r.Context(), s.st.Reader(), job.ID, attempt, after)
-	if err != nil {
-		s.internalError(w, r, err)
+	scope := scopeKey("logs", id, strconv.Itoa(attempt))
+	limit, key, ok := readPage(w, r, scope, false)
+	if !ok {
 		return
 	}
-	out := logsResponse{Attempt: attempt, Chunks: make([]logChunkJSON, 0, len(chunks)), Next: after}
-	for _, c := range chunks {
-		out.Chunks = append(out.Chunks, logChunkJSON{Seq: c.Seq, Data: c.Data})
-		out.Next = c.Seq
+	after, ok := afterLegacy(w, r, key)
+	if !ok {
+		return
 	}
-	writeJSON(w, http.StatusOK, out)
+	var chunks []store.LogChunk
+	var closed, truncated bool
+	err = s.st.Tx(ctx, func(tx *sql.Tx) error {
+		current, err := s.st.GetJob(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		closed = attempt < current.Attempt || (attempt > 0 && attempt == current.Attempt && current.State != store.JobRunning) ||
+			current.State == store.JobCancelled || current.State == store.JobSkipped
+		chunks, err = s.st.ListLogChunks(ctx, tx, id, attempt, after, limit+1)
+		if err != nil {
+			return err
+		}
+		truncated, err = s.st.HasJobEvent(ctx, tx, current.RunID, id, scheduler.EventLogsTruncated, attempt)
+		return err
+	})
+	if err != nil {
+		s.storeError(w, r, err, "job")
+		return
+	}
+	// Keep the next missing sequence visible to cursor clients while the
+	// attempt is open. Once closed, there can be no late writes to its gaps.
+	if !closed && !r.URL.Query().Has("after") {
+		for i, chunk := range chunks {
+			if chunk.Seq != after+int64(i)+1 {
+				chunks = chunks[:i]
+				break
+			}
+		}
+	}
+	result := pageFrom(chunks, limit, scope, func(c store.LogChunk) store.PageKey {
+		return store.PageKey{Value: c.Seq}
+	}, func(c store.LogChunk) logChunkJSON { return logChunkJSON{Seq: c.Seq, Data: c.Data} })
+	next := after
+	if len(result.Items) > 0 {
+		next = result.Items[len(result.Items)-1].Seq
+	}
+	token := encodeCursor(scope, store.PageKey{Value: next})
+	result.Next = &token
+	writeJSON(w, http.StatusOK, logsResponse{
+		page: result, Attempt: attempt, Chunks: result.Items, Next: next,
+		Complete: closed && !result.More, Truncated: truncated,
+	})
 }

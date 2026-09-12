@@ -19,6 +19,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -559,13 +560,22 @@ func (c *Client) Runners() ([]Runner, error) {
 
 // Events lists a run's events in id order.
 func (c *Client) Events(id string) ([]Event, error) {
-	var reply struct {
-		Events []Event `json:"events"`
+	var events []Event
+	next := ""
+	for {
+		var reply struct {
+			Events []Event `json:"events"`
+			Next   string  `json:"next_cursor"`
+		}
+		if err := c.do(http.MethodGet, "/api/runs/"+id+"/events"+next, "", &reply); err != nil {
+			return nil, err
+		}
+		events = append(events, reply.Events...)
+		if reply.Next == "" {
+			return events, nil
+		}
+		next = "?cursor=" + url.QueryEscape(reply.Next)
 	}
-	if err := c.do(http.MethodGet, "/api/runs/"+id+"/events", "", &reply); err != nil {
-		return nil, err
-	}
-	return reply.Events, nil
 }
 
 // ---- test helpers -----------------------------------------------------

@@ -50,10 +50,11 @@ func (s *Store) UpsertRunner(ctx context.Context, tx *sql.Tx, r *Runner) error {
 
 const runnerCols = `id, name, labels_json, capacity, state, version, last_seen_at, registered_at`
 
-func scanRunner(row interface{ Scan(...any) error }) (*Runner, error) {
+func scanRunner(row rowScanner, extra ...any) (*Runner, error) {
 	var r Runner
 	var labels string
-	if err := row.Scan(&r.ID, &r.Name, &labels, &r.Capacity, &r.State, &r.Version, &r.LastSeenAt, &r.RegisteredAt); err != nil {
+	fields := []any{&r.ID, &r.Name, &labels, &r.Capacity, &r.State, &r.Version, &r.LastSeenAt, &r.RegisteredAt}
+	if err := row.Scan(append(fields, extra...)...); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(labels), &r.Labels); err != nil {

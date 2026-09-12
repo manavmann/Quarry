@@ -46,10 +46,14 @@ func (s *Store) LogBytes(ctx context.Context, q Querier, jobID string, attempt i
 // ListLogChunks returns an attempt's chunks with seq > afterSeq in seq
 // order. Cursor semantics are strictly greater-than: passing the last seq
 // a caller saw never returns that chunk again.
-func (s *Store) ListLogChunks(ctx context.Context, q Querier, jobID string, attempt int, afterSeq int64) ([]LogChunk, error) {
+func (s *Store) ListLogChunks(ctx context.Context, q Querier, jobID string, attempt int, afterSeq int64, limits ...int) ([]LogChunk, error) {
+	limit := -1
+	if len(limits) > 0 {
+		limit = limits[0]
+	}
 	rows, err := q.QueryContext(ctx,
-		`SELECT seq, data FROM log_chunks WHERE job_id = ? AND attempt = ? AND seq > ? ORDER BY seq`,
-		jobID, attempt, afterSeq)
+		`SELECT seq, data FROM log_chunks WHERE job_id = ? AND attempt = ? AND seq > ? ORDER BY seq LIMIT ?`,
+		jobID, attempt, afterSeq, limit)
 	if err != nil {
 		return nil, fmt.Errorf("store: list log chunks %s/%d: %w", jobID, attempt, err)
 	}
