@@ -85,6 +85,7 @@ func New(st *store.Store, cfg Config) *Server {
 	api.HandleFunc("GET /api/runs/{id}/source", s.handleGetSource)
 	api.HandleFunc("GET /api/jobs/{id}", s.handleGetJob)
 	api.HandleFunc("GET /api/jobs/{id}/attempts", s.handleListJobAttempts)
+	api.HandleFunc("POST /api/jobs/{id}/retry", s.handleRetryJob)
 	api.HandleFunc("GET /api/jobs/{id}/logs", s.handleGetLogs)
 	api.HandleFunc("GET /api/jobs/{id}/artifacts", s.handleListArtifacts)
 	api.HandleFunc("GET /api/jobs/{id}/artifacts/{path...}", s.handleGetArtifact)

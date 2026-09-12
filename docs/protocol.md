@@ -346,6 +346,37 @@ running job with no cancel pending whose `started_at + timeout + grace`
 timeout is told to kill the job on its next heartbeat, and its
 `cancelled` report is recorded as `failed(timeout)`.
 
+### `POST /api/jobs/{id}/retry` (user API)
+
+Queues a failed job with satisfied prerequisites. The request has an
+empty body. The response is `202` with the queued job, `404` for an
+unknown job, or `409` when its state, the run state, or a user
+cancellation prevents retry. A failure from a regular exit code is
+eligible for manual retry.
+
+One transaction grants one more attempt, clears the old execution
+fields, and records `job.retry_requested` with `previous_attempt` and
+`failure_kind`. A failed run reopens with its original start time and
+records `run.reopened`. Skipped descendants return to dependency
+evaluation as their blockers are removed. A join stays skipped while it
+still has a failed, cancelled, or skipped prerequisite. Succeeded jobs
+keep their results.
+
+The attempt number advances on the next claim. Runner writes for the
+previous attempt are fenced while queued and during the replacement
+attempt. Unkeyed concurrent requests yield one accepted transition
+while the others conflict.
+
+### `GET /api/jobs/{id}/attempts` (user API)
+
+Returns `{"attempts":[...]}` in descending attempt order, including any
+active attempt. Rows describe the worker, state, timestamps, exit code
+and failure details when available. Completed rows survive manual and
+automatic retries. For older attempts recovered from the event timeline,
+timestamps and fields reflect what was recorded at the time. Pass a
+previous attempt number to the logs and artifact routes to read its
+output.
+
 ## Fencing rule
 
 Every runner-side write — heartbeat, log chunk, artifact, completion —

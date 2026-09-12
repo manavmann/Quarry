@@ -460,15 +460,13 @@ func (s *Scheduler) CancelRun(ctx context.Context, runID string) (*store.Run, er
 		if run.State != store.RunPending && run.State != store.RunRunning {
 			return ErrRunFinished
 		}
-		events, err := s.st.ListEvents(ctx, tx, runID, 0, 0)
+		cancelled, err := s.st.HasRunCancelRequest(ctx, tx, runID)
 		if err != nil {
 			return err
 		}
-		for _, event := range events {
-			if event.Type == "run.cancel_requested" {
-				out = run
-				return nil
-			}
+		if cancelled {
+			out = run
+			return nil
 		}
 		jobs, err := s.st.ListJobs(ctx, tx, runID)
 		if err != nil {
@@ -549,13 +547,11 @@ func (s *Scheduler) advance(ctx context.Context, tx *sql.Tx, runID string, tr *t
 			// still in flight; otherwise every need must have succeeded.
 			var blocked, waiting bool
 			for _, n := range needs[j.ID] {
-				switch state[n] {
-				case store.JobSucceeded:
-				case store.JobFailed, store.JobCancelled, store.JobSkipped:
+				if blocksDependency(state[n]) {
 					blocked = true
-				default:
-					waiting = true
+					break
 				}
+				waiting = waiting || state[n] != store.JobSucceeded
 			}
 			next := store.JobQueued
 			switch {
