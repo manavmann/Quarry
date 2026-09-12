@@ -57,6 +57,8 @@ x-runner: &runner
     QUARRY_API_TOKEN: ${QUARRY_API_TOKEN:-dev-token}
     QUARRY_EXECUTOR: docker
     QUARRY_CAPACITY: "2"
+    QUARRY_POLL_INTERVAL: "${QUARRY_POLL_INTERVAL:-250ms}"
+    QUARRY_HEARTBEAT_INTERVAL: "${QUARRY_HEARTBEAT_INTERVAL:-5s}"
     QUARRY_METRICS_LISTEN: ":9100"
   volumes:
     # Docker-out-of-Docker: job containers are siblings on the host daemon.
@@ -109,21 +111,21 @@ services:
     <<: *runner
     environment:
       <<: *runner-env
-      QUARRY_RUNNER_NAME: runner-1
+      QUARRY_RUNNER_NAME: ${QUARRY_RUNNER_PREFIX:-}runner-1
       QUARRY_LABELS: os=linux,pool=build
 
   runner-2:
     <<: *runner
     environment:
       <<: *runner-env
-      QUARRY_RUNNER_NAME: runner-2
+      QUARRY_RUNNER_NAME: ${QUARRY_RUNNER_PREFIX:-}runner-2
       QUARRY_LABELS: os=linux,pool=test
 
   runner-3:
     <<: *runner
     environment:
       <<: *runner-env
-      QUARRY_RUNNER_NAME: runner-3
+      QUARRY_RUNNER_NAME: ${QUARRY_RUNNER_PREFIX:-}runner-3
       QUARRY_LABELS: os=linux,pool=test
 
   # --- remote profile: replicated object store for artifacts ---

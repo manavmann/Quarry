@@ -36,9 +36,9 @@ func (s *Store) ListQueuedJobs(ctx context.Context, q Querier) ([]Job, error) {
 func (s *Store) ClaimJob(ctx context.Context, tx *sql.Tx, jobID, runnerID string, leaseExpiresAt int64) (attempt int, ok bool, err error) {
 	now := s.now()
 	res, err := tx.ExecContext(ctx,
-		`UPDATE jobs SET state = ?, runner_id = ?, attempt = attempt + 1, lease_expires_at = ?, started_at = ?
+		`UPDATE jobs SET state = ?, runner_id = ?, attempt = attempt + 1, lease_expires_at = ?, started_at = ?, last_heartbeat_at = ?
 		 WHERE id = ? AND state = ?`,
-		JobRunning, runnerID, leaseExpiresAt, now, jobID, JobQueued)
+		JobRunning, runnerID, leaseExpiresAt, now, now, jobID, JobQueued)
 	if err != nil {
 		return 0, false, fmt.Errorf("store: claim job %s: %w", jobID, err)
 	}
@@ -55,8 +55,8 @@ func (s *Store) ClaimJob(ctx context.Context, tx *sql.Tx, jobID, runnerID string
 // ok=false means the fence (running, attempt, runner) no longer matches.
 func (s *Store) ExtendLease(ctx context.Context, tx *sql.Tx, jobID string, attempt int, runnerID string, leaseExpiresAt int64) (bool, error) {
 	res, err := tx.ExecContext(ctx,
-		`UPDATE jobs SET lease_expires_at = ? WHERE id = ? AND state = ? AND attempt = ? AND runner_id = ?`,
-		leaseExpiresAt, jobID, JobRunning, attempt, runnerID)
+		`UPDATE jobs SET lease_expires_at = ?, last_heartbeat_at = ? WHERE id = ? AND state = ? AND attempt = ? AND runner_id = ?`,
+		leaseExpiresAt, s.now(), jobID, JobRunning, attempt, runnerID)
 	if err != nil {
 		return false, fmt.Errorf("store: extend lease %s: %w", jobID, err)
 	}
@@ -92,7 +92,7 @@ func (s *Store) RequeueJob(ctx context.Context, tx *sql.Tx, jobID string, attemp
 		return false, err
 	}
 	res, err := tx.ExecContext(ctx,
-		`UPDATE jobs SET state = ?, runner_id = NULL, lease_expires_at = NULL, started_at = NULL, error = ?, queued_at = ?
+		`UPDATE jobs SET state = ?, runner_id = NULL, lease_expires_at = NULL, last_heartbeat_at = NULL, started_at = NULL, error = ?, queued_at = ?
 		 WHERE id = ? AND state = ? AND attempt = ?`,
 		JobQueued, nullStr(errMsg), now, jobID, JobRunning, attempt)
 	if err != nil {
@@ -242,4 +242,25 @@ func (s *Store) ListRunningJobs(ctx context.Context, q Querier) ([]Job, error) {
 		out = append(out, *j)
 	}
 	return out, rows.Err()
+}
+
+// ListSilentAttempts selects running attempts with a recorded heartbeat
+// timestamp older than the cutoff. Legacy attempts use lease expiry until
+// their next successful heartbeat.
+func (s *Store) ListSilentAttempts(ctx context.Context, q Querier, cutoff int64) ([]Job, error) {
+	rows, err := q.QueryContext(ctx, `SELECT `+jobCols+` FROM jobs
+		WHERE state = 'running' AND last_heartbeat_at < ? ORDER BY last_heartbeat_at, id`, cutoff)
+	if err != nil {
+		return nil, fmt.Errorf("store: list silent attempts: %w", err)
+	}
+	defer rows.Close()
+	var jobs []Job
+	for rows.Next() {
+		job, err := scanJob(rows)
+		if err != nil {
+			return nil, err
+		}
+		jobs = append(jobs, *job)
+	}
+	return jobs, rows.Err()
 }

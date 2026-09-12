@@ -42,37 +42,9 @@ func (s *Scheduler) Tick(ctx context.Context) (TickReport, error) {
 				return err
 			}
 		}
-		for i := range expired {
-			job := &expired[i]
-			expiredN++
-			detail := map[string]any{"attempt": job.Attempt, "failure_kind": store.FailureLostRunner,
-				"runner_id": job.RunnerID, "lease_expires_at": job.LeaseExpiresAt}
-			msg := "lease expired"
-			if job.RunnerID != "" {
-				msg += " (runner " + job.RunnerID + ")"
-			}
-			if retryable(store.FailureLostRunner) && job.Attempt < job.MaxAttempts && job.CancelRequestedAt == 0 {
-				if _, err := s.st.RequeueJob(ctx, tx, job.ID, job.Attempt, store.FailureLostRunner, nil, msg); err != nil {
-					return err
-				}
-				tr.enter(store.JobQueued)
-				if err := s.event(ctx, tx, job.RunID, job.ID, "job.requeued", detail); err != nil {
-					return err
-				}
-				rep.Requeued = append(rep.Requeued, job.ID)
-				continue
-			}
-			if _, err := s.st.FinishJob(ctx, tx, job.ID, job.Attempt, store.JobFailed, store.FailureLostRunner, nil, msg); err != nil {
-				return err
-			}
-			tr.finished(store.JobFailed, job.StartedAt, now)
-			if err := s.event(ctx, tx, job.RunID, job.ID, "job.failed", detail); err != nil {
-				return err
-			}
-			if err := s.advance(ctx, tx, job.RunID, &tr); err != nil {
-				return err
-			}
-			rep.Failed = append(rep.Failed, job.ID)
+		expiredN = len(expired)
+		if err := s.recoverLost(ctx, tx, expired, "lease_expired", now, &rep, &tr); err != nil {
+			return err
 		}
 		running, err := s.st.ListRunningJobs(ctx, tx)
 		if err != nil {
@@ -109,6 +81,73 @@ func (s *Scheduler) Tick(ctx context.Context) (TickReport, error) {
 	return rep, err
 }
 
+// TickSilence revokes attempts whose worker missed the heartbeat threshold.
+func (s *Scheduler) TickSilence(ctx context.Context) (TickReport, error) {
+	var rep TickReport
+	var tr transitions
+	err := s.st.Tx(ctx, func(tx *sql.Tx) error {
+		now := s.st.Now()
+		if now < s.leaseGraceUntil {
+			return nil
+		}
+		jobs, err := s.st.ListSilentAttempts(ctx, tx, now-HeartbeatSilence.Milliseconds())
+		if err != nil {
+			return err
+		}
+		return s.recoverLost(ctx, tx, jobs, "heartbeat_silence", now, &rep, &tr)
+	})
+	if err == nil {
+		tr.apply(s.m)
+		s.m.HeartbeatRevocations.Add(float64(len(rep.Requeued) + len(rep.Failed)))
+	}
+	return rep, err
+}
+
+func (s *Scheduler) recoverLost(ctx context.Context, tx *sql.Tx, jobs []store.Job, reason string, now int64, rep *TickReport, tr *transitions) error {
+	for _, job := range jobs {
+		detail := map[string]any{
+			"attempt": job.Attempt, "failure_kind": store.FailureLostRunner, "runner_id": job.RunnerID,
+			"lease_expires_at": job.LeaseExpiresAt, "last_heartbeat_at": job.LastHeartbeatAt, "reason": reason,
+		}
+		message := "lease expired"
+		if reason == "heartbeat_silence" {
+			message = "heartbeat silence"
+		}
+		if job.RunnerID != "" {
+			message += " (runner " + job.RunnerID + ")"
+		}
+		if job.Attempt < job.MaxAttempts && job.CancelRequestedAt == 0 {
+			applied, err := s.st.RequeueJob(ctx, tx, job.ID, job.Attempt, store.FailureLostRunner, nil, message)
+			if err != nil {
+				return err
+			}
+			if applied {
+				tr.enter(store.JobQueued)
+				rep.Requeued = append(rep.Requeued, job.ID)
+				if err := s.event(ctx, tx, job.RunID, job.ID, "job.requeued", detail); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		applied, err := s.st.FinishJob(ctx, tx, job.ID, job.Attempt, store.JobFailed, store.FailureLostRunner, nil, message)
+		if err != nil {
+			return err
+		}
+		if applied {
+			tr.finished(store.JobFailed, job.StartedAt, now)
+			rep.Failed = append(rep.Failed, job.ID)
+			if err := s.event(ctx, tx, job.RunID, job.ID, "job.failed", detail); err != nil {
+				return err
+			}
+			if err := s.advance(ctx, tx, job.RunID, tr); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // RunMonitor calls Tick every MonitorInterval until ctx ends. The caller
 // owns the goroutine it runs on; the ticker only paces the loop, every
 // timestamp comes from the store's clock. A failed tick is logged and the
@@ -119,13 +158,18 @@ func (s *Scheduler) RunMonitor(ctx context.Context, logger *slog.Logger) {
 	}
 	t := time.NewTicker(s.monitorEach)
 	defer t.Stop()
+	silence := time.NewTicker(HeartbeatSweepInterval)
+	defer silence.Stop()
 	for {
+		tick := s.Tick
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case <-silence.C:
+			tick = s.TickSilence
 		}
-		rep, err := s.Tick(ctx)
+		rep, err := tick(ctx)
 		if err != nil {
 			if ctx.Err() == nil {
 				logger.Error("lease monitor tick failed", "err", err)

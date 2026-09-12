@@ -35,6 +35,10 @@ const DefaultMaxAttempts = 3
 // DefaultMonitorInterval is how often the lease monitor ticks.
 const DefaultMonitorInterval = 5 * time.Second
 
+// The heartbeat sweep can revoke an attempt before its lease expires.
+const HeartbeatSilence = 20 * time.Second
+const HeartbeatSweepInterval = time.Second
+
 // DefaultRunnerOfflineAfter is how long a runner may stay silent before
 // the monitor marks it offline.
 const DefaultRunnerOfflineAfter = 30 * time.Second

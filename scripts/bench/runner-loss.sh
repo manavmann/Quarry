@@ -13,9 +13,12 @@ disclose
 
 for ttl in ${QUARRY_BENCH_TTLS:-10s 30s}; do
   say "Starting the compose cluster with QUARRY_LEASE_TTL=$ttl"
-  QUARRY_LEASE_TTL="$ttl" $compose up -d --build --wait
+  $compose build server
+  $compose build runner-1
+  QUARRY_LEASE_TTL="$ttl" $compose up -d --no-build --wait
   docker pull -q "$image"
   say "Runner-loss recovery at TTL $ttl"
   (cd "$root" && go run ./scripts/bench recovery -ttl "$ttl" -reps "$reps" -image "$image" \
-     -kill "$compose kill {runner}" -restore "$compose start {runner}")
+     -kill "sh \"$root/scripts/bench/worker.sh\" kill {runner}" \
+     -restore "sh \"$root/scripts/bench/worker.sh\" restore {runner}")
 done

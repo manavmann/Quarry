@@ -63,7 +63,7 @@ func main() {
 		fs.Parse(os.Args[2:])
 		err = logIngest(&client{*server, *token}, *size, *reps, *image)
 	case "recovery":
-		kill := fs.String("kill", "", "command that kills the runner; {runner} is replaced by its name")
+		kill := fs.String("kill", "", "kill command that prints Docker FinishedAt; {runner} is replaced by its name")
 		restore := fs.String("restore", "", "command that brings the runner back; {runner} as above")
 		ttl := fs.Duration("ttl", 30*time.Second, "the server's lease TTL, for the grace wait and the report")
 		image := fs.String("image", "alpine:3.20", "job image (pre-pull it)")
@@ -465,18 +465,21 @@ func logIngest(c *client, size int64, reps int, image string) error {
 // ---- 4. runner-loss recovery ---------------------------------------------
 
 // recovery submits a long job, kills the runner that claimed it and
-// measures the time until attempt 2 is observed running. Both instants
-// are taken by this process, so the number includes the kill command,
-// lease expiry (TTL), the monitor tick and the replacement's poll. The
+// measures the time until attempt 2 is observed running. Docker records the termination timestamp. The driver records
+// when the API first reports the replacement running. The
 // run is cancelled afterwards and restore, if given, brings the runner
 // back before the next rep. It first waits one TTL so a server that was
 // just (re)started is past its lease-expiry grace.
 func recovery(c *client, kill, restore string, ttl time.Duration, reps int, image string) error {
-	fmt.Printf("recovery: lease TTL %s, %d reps; waiting %s for the server's expiry grace\n", ttl, reps, ttl)
+	if reps < 1 {
+		return errors.New("recovery requires at least one repetition")
+	}
+	fmt.Printf("recovery: lease=%s heartbeat=%s silence=20s sweep=1s runner_poll=%s observation_poll=50ms reps=%d; waiting %s for startup grace\n",
+		ttl, envOr("QUARRY_HEARTBEAT_INTERVAL", "5s"), envOr("QUARRY_POLL_INTERVAL", "250ms"), reps, ttl)
 	time.Sleep(ttl)
 	var secs []float64
 	for rep := 1; rep <= reps; rep++ {
-		d, err := c.submit(fanOut("recovery", image, 1, `"sleep 600"`))
+		d, err := c.submit(fanOut("recovery", image, 1, `"echo quarry-recovery-ready; sleep 600"`))
 		if err != nil {
 			return err
 		}
@@ -488,7 +491,18 @@ func recovery(c *client, kill, restore string, ttl time.Duration, reps int, imag
 				return false, err
 			}
 			runnerID = d.Jobs[0].RunnerID
-			return d.Jobs[0].State == "running" && d.Jobs[0].Attempt == 1, nil
+			if d.Jobs[0].State != "running" || d.Jobs[0].Attempt != 1 {
+				return false, nil
+			}
+			var logs struct {
+				Chunks []struct{ Data []byte }
+			}
+			err = c.do(http.MethodGet, "/api/jobs/"+jobID+"/logs?attempt=1", nil, &logs)
+			var output bytes.Buffer
+			for _, chunk := range logs.Chunks {
+				output.Write(chunk.Data)
+			}
+			return bytes.Contains(output.Bytes(), []byte("\nquarry-recovery-ready\n")), err
 		}); err != nil {
 			return fmt.Errorf("rep %d: attempt 1: %w", rep, err)
 		}
@@ -505,9 +519,16 @@ func recovery(c *client, kill, restore string, ttl time.Duration, reps int, imag
 		if name == "" {
 			return fmt.Errorf("rep %d: runner %s not listed", rep, runnerID)
 		}
-		t0 := time.Now()
-		if err := shell(strings.ReplaceAll(kill, "{runner}", name)); err != nil {
+		beforeKill := time.Now()
+		command := exec.Command("sh", "-c", strings.ReplaceAll(kill, "{runner}", name))
+		command.Stderr = os.Stderr
+		result, err := command.Output()
+		if err != nil {
 			return fmt.Errorf("rep %d: kill: %w", rep, err)
+		}
+		terminated, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(result)))
+		if err != nil || terminated.Before(beforeKill.Add(-500*time.Millisecond)) || terminated.After(time.Now().Add(500*time.Millisecond)) {
+			return fmt.Errorf("rep %d: Docker termination time %q outside the host kill interval (500ms clock tolerance)", rep, result)
 		}
 		var replacement string
 		if err := pollUntil(ttl+2*time.Minute, func() (bool, error) {
@@ -520,9 +541,14 @@ func recovery(c *client, kill, restore string, ttl time.Duration, reps int, imag
 		}); err != nil {
 			return fmt.Errorf("rep %d: attempt 2: %w", rep, err)
 		}
-		s := time.Since(t0).Seconds()
-		secs = append(secs, s)
-		fmt.Printf("rep %d: killed %s, attempt 2 running on %s after %.1f s (job %s)\n", rep, name, replacement, s, jobID)
+		observed := time.Now().UTC()
+		if replacement == "" || replacement == runnerID {
+			return fmt.Errorf("rep %d: attempt 2 runner %q did not replace %q", rep, replacement, runnerID)
+		}
+		elapsed := observed.Sub(terminated).Seconds()
+		secs = append(secs, elapsed)
+		fmt.Printf("rep=%d job=%s killed=%s replacement=%s terminated=%s observed=%s seconds=%.6f\n",
+			rep, jobID, runnerID, replacement, terminated.Format(time.RFC3339Nano), observed.Format(time.RFC3339Nano), elapsed)
 		if err := c.cancel(d.Run.ID); err != nil {
 			return err
 		}
@@ -538,7 +564,20 @@ func recovery(c *client, kill, restore string, ttl time.Duration, reps int, imag
 			}
 		}
 	}
-	fmt.Printf("median: ttl=%s kill→replacement %.1f s\n", ttl, median(secs))
+	var total float64
+	var under int
+	for _, sample := range secs {
+		total += sample
+		if sample < 30 {
+			under++
+		}
+	}
+	p50, p95 := median(secs), percentile(secs, 0.95)
+	fmt.Printf("summary: ttl=%s min=%.6f median=%.6f mean=%.6f p95=%.6f max=%.6f under_30s=%d/%d\n",
+		ttl, percentile(secs, 0), p50, total/float64(len(secs)), p95, percentile(secs, 1), under, reps)
+	if ttl == 30*time.Second && (p50 >= 30 || p95 >= 30) {
+		return errors.New("recovery median and p95 must both be under 30 seconds")
+	}
 	return nil
 }
 

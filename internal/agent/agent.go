@@ -30,7 +30,7 @@ import (
 
 // Defaults for Config's zero values.
 const (
-	DefaultPollInterval      = time.Second
+	DefaultPollInterval      = 250 * time.Millisecond
 	DefaultHeartbeatInterval = 5 * time.Second
 	DefaultCapacity          = 2
 	DefaultCompleteRetries   = 8

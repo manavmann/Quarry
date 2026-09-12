@@ -71,21 +71,22 @@ type Run struct {
 // once the job has failed, "" otherwise. CancelRequestedAt/CancelReason
 // are set while a running attempt has a cancel directive waiting for it.
 type Job struct {
-	ID             string
-	RunID          string
-	Name           string
-	SpecJSON       []byte
-	State          string
-	Attempt        int
-	MaxAttempts    int
-	RunnerID       string
-	LeaseExpiresAt int64
-	FailureKind    string
-	ExitCode       *int
-	Error          string
-	QueuedAt       int64
-	StartedAt      int64
-	FinishedAt     int64
+	ID              string
+	RunID           string
+	Name            string
+	SpecJSON        []byte
+	State           string
+	Attempt         int
+	MaxAttempts     int
+	RunnerID        string
+	LeaseExpiresAt  int64
+	LastHeartbeatAt int64
+	FailureKind     string
+	ExitCode        *int
+	Error           string
+	QueuedAt        int64
+	StartedAt       int64
+	FinishedAt      int64
 
 	CancelRequestedAt int64
 	CancelReason      string

@@ -139,22 +139,25 @@ if [ "$beat" = kill-runner ]; then
   say "Waiting for a job of $run to execute"
   wait_marker "$run" quarry-hold
   runner=$(docker inspect --format '{{index .Config.Labels "quarry.runner"}}' "$container")
+  runner_id=$("$quarry" runners | awk -v name="$runner" '$1 == name {print $2}')
+  [ -n "$runner_id" ] || fail "could not resolve runner id for $runner"
+  service=${runner#"${QUARRY_RUNNER_PREFIX:-}"}
   "$quarry" status "$run"
   say "Killing $runner (docker compose kill: SIGKILL, no goodbye, its job container keeps running)"
-  $compose kill "$runner"
+  $compose kill "$service"
   ttl=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$($compose ps -q server)" | sed -n 's/^QUARRY_LEASE_TTL=//p')
-  say "Watching $run: the lease expires after QUARRY_LEASE_TTL=${ttl:-30s}, the monitor requeues build, another runner claims attempt 2"
+  say "Watching $run: the monitor requeues build after heartbeat silence or lease expiry (lease ${ttl:-30s}), another runner claims attempt 2"
   "$quarry" watch "$run" || fail "run $run did not succeed after the runner loss"
   say "Events of $run (job.requeued with reason lost_runner, then a claim by a different runner):"
   "$quarry" events "$run"
   attempt=$(job_field "$run" build 3); replacement=$(job_field "$run" build 4)
   [ "$attempt" = 2 ] || fail "build finished as attempt $attempt, expected 2"
-  [ "$replacement" != "$runner" ] || fail "build's attempt 2 ran on the killed runner $runner"
+  [ -n "$replacement" ] && [ "$replacement" != "$runner_id" ] || fail "build's attempt 2 ran on the killed runner $runner"
   "$quarry" events "$run" | grep -q 'job.requeued.*lost_runner' || fail "no job.requeued/lost_runner event"
   say "build: attempt 2 on $replacement; attempt 1's container is still sleeping on the daemon:"
   docker ps --filter label=quarry.run="$run" --format 'table {{.Names}}\t{{.Status}}\t{{.Label "quarry.runner"}}'
   say "Starting $runner again (docker compose start): it reaps its orphaned container on the way up"
-  $compose start "$runner"
+  $compose start "$service"
   no_run_containers "$run"
   echo "No job container of $run left."
   "$quarry" runners

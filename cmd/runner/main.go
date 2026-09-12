@@ -11,7 +11,7 @@
 //	                           resolves it to a runner_id
 //	QUARRY_LABELS              k=v,k=v                     (default none)
 //	QUARRY_CAPACITY            concurrent jobs             (default 2)
-//	QUARRY_POLL_INTERVAL       claim interval when idle    (default 1s)
+//	QUARRY_POLL_INTERVAL       claim interval when idle    (default 250ms)
 //	QUARRY_HEARTBEAT_INTERVAL  lease refresh interval      (default 5s)
 //	QUARRY_EXECUTOR            fake | docker              (default fake)
 //	QUARRY_KEEP_FAILED         1 keeps failed containers   (default unset; docker only)

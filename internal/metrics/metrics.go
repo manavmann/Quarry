@@ -31,7 +31,8 @@ type Server struct {
 	// ClaimLatency is queued→running of every claim.
 	ClaimLatency prometheus.Histogram
 	// LeaseExpirations counts leases the monitor found expired.
-	LeaseExpirations prometheus.Counter
+	LeaseExpirations     prometheus.Counter
+	HeartbeatRevocations prometheus.Counter
 	// LogBytes counts log bytes stored (after the per-attempt cap).
 	LogBytes prometheus.Counter
 
@@ -82,13 +83,16 @@ func NewServer() *Server {
 		LeaseExpirations: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "quarry_lease_expirations_total", Help: "Running attempts whose lease the monitor found expired.",
 		}),
+		HeartbeatRevocations: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "quarry_heartbeat_revocations_total", Help: "Running attempts revoked after heartbeat silence.",
+		}),
 		LogBytes: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "quarry_log_bytes_total", Help: "Log bytes stored across all attempts.",
 		}),
 		queueDepth: prometheus.NewDesc("quarry_queue_depth", "Queued jobs by required labels.", []string{"labels"}, nil),
 		runners:    prometheus.NewDesc("quarry_runners", "Registered runners by state.", []string{"state"}, nil),
 	}
-	m.reg.MustRegister(m.JobsTotal, m.JobDuration, m.ClaimLatency, m.LeaseExpirations, m.LogBytes, m)
+	m.reg.MustRegister(m.JobsTotal, m.JobDuration, m.ClaimLatency, m.LeaseExpirations, m.HeartbeatRevocations, m.LogBytes, m)
 	return m
 }
 

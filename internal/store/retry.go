@@ -24,7 +24,7 @@ func (s *Store) HasRunCancelRequest(ctx context.Context, q Querier, runID string
 func (s *Store) RetryFailedJob(ctx context.Context, tx *sql.Tx, jobID string, attempt int) (bool, error) {
 	res, err := tx.ExecContext(ctx, `
 		UPDATE jobs SET state = 'queued', max_attempts = max_attempts + 1,
-		    runner_id = NULL, lease_expires_at = NULL, failure_kind = NULL, exit_code = NULL,
+		    runner_id = NULL, lease_expires_at = NULL, last_heartbeat_at = NULL, failure_kind = NULL, exit_code = NULL,
 		    error = NULL, queued_at = ?, started_at = NULL, finished_at = NULL,
 		    cancel_requested_at = NULL, cancel_reason = NULL
 		WHERE id = ? AND state = 'failed' AND attempt = ?
