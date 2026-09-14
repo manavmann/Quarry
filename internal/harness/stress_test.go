@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"quarry/internal/executor"
+	"quarry/internal/scheduler"
 	"quarry/internal/store"
 )
 
@@ -31,36 +32,38 @@ func stressPipeline() string {
 	return b.String()
 }
 
-// expireDeadLeases moves the fake clock one second at a time until no
-// running attempt of run id is held by a dead runner, waiting after every
-// step until each live runner has talked to the server at the new time.
-// A live runner renews its leases every HeartbeatInterval of real time,
-// so one fake second per renewal keeps its lag far below the TTL and
-// only the dead runners' leases expire — the way a wall clock ticks
-// under a heartbeating fleet, compressed. It walks past the TTL by a few
-// steps because a dead runner's last request may have been in flight at
-// the kill and landed after the first step.
-func expireDeadLeases(t *testing.T, h *Harness, ttl time.Duration, runID string, dead map[string]bool, live []string) {
+// advanceRunnerLoss moves the fake clock until the dead runners are
+// offline and hold no running attempts. The survivor contacts the server
+// after each step to keep its leases and registration current. A few extra
+// steps allow in-flight requests at the kill to reach the server.
+func advanceRunnerLoss(t *testing.T, h *Harness, ttl time.Duration, runID string, dead map[string]bool, survivor string) {
 	t.Helper()
-	for step := 0; step <= int(ttl/time.Second)+5; step++ {
+	window := max(ttl, scheduler.DefaultRunnerOfflineAfter)
+	for step := 0; step <= int(window/time.Second)+5; step++ {
 		h.Clock().Advance(time.Second)
 		now := h.Clock().Now()
+		allOffline := false
 		WaitFor(t, func() bool {
 			rs, err := h.Client().Runners()
 			if err != nil {
 				return false
 			}
-			seen := map[string]int64{}
+			survivorOnline := false
+			offline := 0
 			for _, r := range rs {
-				seen[r.ID] = r.LastSeenAt
-			}
-			for _, id := range live {
-				if seen[id] < now {
-					return false
+				if r.ID == survivor && r.State == store.RunnerOnline && r.LastSeenAt >= now {
+					survivorOnline = true
+				}
+				if dead[r.ID] && r.State == store.RunnerOffline {
+					offline++
 				}
 			}
-			return true
-		}, "live runners to contact the server after the clock step")
+			allOffline = offline == len(dead)
+			return survivorOnline
+		}, "the surviving runner to contact the server after the clock step")
+		if !allOffline {
+			continue
+		}
 		d, err := h.Client().GetRun(runID)
 		if err != nil {
 			t.Fatal(err)
@@ -75,7 +78,7 @@ func expireDeadLeases(t *testing.T, h *Harness, ttl time.Duration, runID string,
 			return
 		}
 	}
-	t.Fatal("dead runners still hold running attempts 5 s past the lease TTL")
+	t.Fatal("dead runners still hold running attempts or appear online past the recovery window")
 }
 
 // waitRunningOn polls until some job of run id is running on runner id.
@@ -96,8 +99,8 @@ func waitRunningOn(t *testing.T, h *Harness, runID, runnerID string) {
 }
 
 // Fifty jobs fan out and back in across three runners while two of them
-// die mid-run without a word to the server: their leases expire, the
-// monitor requeues what they held, the survivor runs everything to the
+// die mid-run without a word to the server: the monitor requeues what
+// they held, and the survivor runs everything to the
 // end. The run succeeds, no (job, attempt) is executed more than once
 // anywhere in the fleet, and the only requeues are lost_runner ones for
 // attempts the dead runners held.
@@ -121,7 +124,7 @@ func TestStressFanOutFanInWithRunnerLoss(t *testing.T) {
 		waitRunningOn(t, h, run.Run.ID, ids[i])
 		h.HardKill(i)
 	}
-	expireDeadLeases(t, h, leaseTTL, run.Run.ID, dead, []string{survivor})
+	advanceRunnerLoss(t, h, leaseTTL, run.Run.ID, dead, survivor)
 
 	done := h.WaitRun(run.Run.ID)
 	if done.Run.State != store.RunSucceeded {
