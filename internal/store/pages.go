@@ -81,11 +81,15 @@ func (s *Store) PageJobs(ctx context.Context, runID, runnerID string, after Page
 	return scanPage(rows, err, func(row rowScanner) (*Job, error) { return scanJob(row) })
 }
 
-func (s *Store) PageRunners(ctx context.Context, after PageKey, limit int) ([]RunnerSummary, error) {
-	query := `SELECT ` + runnerCols + `, (SELECT count(*) FROM jobs WHERE runner_id = runners.id AND state = 'running') FROM runners`
+func (s *Store) PageRunners(ctx context.Context, after PageKey, limit int, name string) ([]RunnerSummary, error) {
+	query := `SELECT ` + runnerCols + `, (SELECT count(*) FROM jobs WHERE runner_id = runners.id AND state = 'running') FROM runners WHERE 1=1`
 	args := []any{}
+	if name != "" {
+		query += ` AND name = ?`
+		args = append(args, name)
+	}
 	if after.ID != "" {
-		query += ` WHERE (registered_at, id) > (?, ?)`
+		query += ` AND (registered_at, id) > (?, ?)`
 		args = append(args, after.Value, after.ID)
 	}
 	rows, err := s.db.QueryContext(ctx, query+` ORDER BY registered_at, id LIMIT ?`, append(args, limit)...)
@@ -97,4 +101,10 @@ func (s *Store) PageRunners(ctx context.Context, after PageKey, limit int) ([]Ru
 		}
 		return &out, err
 	})
+}
+
+func (s *Store) RunJobCount(ctx context.Context, runID string) (int, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE run_id = ?`, runID).Scan(&count)
+	return count, err
 }

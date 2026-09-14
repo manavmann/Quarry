@@ -33,12 +33,13 @@ func (s *Store) UpsertRunner(ctx context.Context, tx *sql.Tx, r *Runner) error {
 	now := s.now()
 	r.LastSeenAt = now
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO runners (id, name, labels_json, capacity, state, version, last_seen_at, registered_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO runners (id, name, labels_json, capacity, state, version, last_seen_at, registered_at, last_heartbeat_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
 		   name = excluded.name, labels_json = excluded.labels_json, capacity = excluded.capacity,
-		   state = excluded.state, version = excluded.version, last_seen_at = excluded.last_seen_at`,
-		r.ID, r.Name, string(lb), r.Capacity, r.State, r.Version, now, now,
+		   state = excluded.state, version = excluded.version, last_seen_at = excluded.last_seen_at,
+		   last_heartbeat_at = coalesce(excluded.last_heartbeat_at, runners.last_heartbeat_at)`,
+		r.ID, r.Name, string(lb), r.Capacity, r.State, r.Version, now, now, nullMillis(r.LastHeartbeatAt),
 	); err != nil {
 		return fmt.Errorf("store: upsert runner %s: %w", r.ID, err)
 	}
@@ -48,15 +49,17 @@ func (s *Store) UpsertRunner(ctx context.Context, tx *sql.Tx, r *Runner) error {
 	return nil
 }
 
-const runnerCols = `id, name, labels_json, capacity, state, version, last_seen_at, registered_at`
+const runnerCols = `id, name, labels_json, capacity, state, version, last_seen_at, registered_at, last_heartbeat_at`
 
 func scanRunner(row rowScanner, extra ...any) (*Runner, error) {
 	var r Runner
 	var labels string
-	fields := []any{&r.ID, &r.Name, &labels, &r.Capacity, &r.State, &r.Version, &r.LastSeenAt, &r.RegisteredAt}
+	var heartbeat sql.NullInt64
+	fields := []any{&r.ID, &r.Name, &labels, &r.Capacity, &r.State, &r.Version, &r.LastSeenAt, &r.RegisteredAt, &heartbeat}
 	if err := row.Scan(append(fields, extra...)...); err != nil {
 		return nil, err
 	}
+	r.LastHeartbeatAt = heartbeat.Int64
 	if err := json.Unmarshal([]byte(labels), &r.Labels); err != nil {
 		return nil, fmt.Errorf("decode labels: %w", err)
 	}

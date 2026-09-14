@@ -390,15 +390,28 @@ func (c *Client) ListArtifacts(ctx context.Context, jobID string, attempt int) (
 	if attempt > 0 {
 		q.Set("attempt", strconv.Itoa(attempt))
 	}
-	var out struct {
-		Artifacts []Artifact `json:"artifacts"`
-	}
+	var all []Artifact
 	path := "/api/jobs/" + url.PathEscape(jobID) + "/artifacts"
-	if len(q) > 0 {
-		path += "?" + q.Encode()
+	for {
+		var out struct {
+			Artifacts []Artifact `json:"artifacts"`
+			Next      string     `json:"next_cursor"`
+			Attempt   int        `json:"attempt"`
+		}
+		requestPath := path
+		if len(q) > 0 {
+			requestPath += "?" + q.Encode()
+		}
+		if err := c.do(ctx, http.MethodGet, requestPath, nil, &out); err != nil {
+			return nil, err
+		}
+		all = append(all, out.Artifacts...)
+		if out.Next == "" {
+			return all, nil
+		}
+		q.Set("attempt", strconv.Itoa(out.Attempt))
+		q.Set("cursor", out.Next)
 	}
-	err := c.do(ctx, http.MethodGet, path, nil, &out)
-	return out.Artifacts, err
 }
 
 // DownloadArtifact streams one artifact into w and returns the sha256 of

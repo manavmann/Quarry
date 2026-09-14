@@ -102,14 +102,15 @@ type JobDep struct {
 // Runner is a registered agent. Labels drive job placement and are stored
 // as JSON in labels_json.
 type Runner struct {
-	ID           string
-	Name         string
-	Labels       map[string]string
-	Capacity     int
-	State        string
-	Version      string
-	LastSeenAt   int64
-	RegisteredAt int64
+	ID              string
+	Name            string
+	Labels          map[string]string
+	Capacity        int
+	State           string
+	Version         string
+	LastSeenAt      int64
+	LastHeartbeatAt int64
+	RegisteredAt    int64
 }
 
 // Event is an append-only audit record for a run (and optionally one of its

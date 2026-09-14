@@ -161,16 +161,24 @@ func (s *Server) handleListArtifacts(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
-	rows, err := s.st.ListArtifacts(r.Context(), s.st.Reader(), job.ID, attempt)
+	scope := scopeKey("artifacts", job.ID, strconv.Itoa(attempt))
+	limit, key, ok := readPage(w, r, scope, true)
+	if !ok {
+		return
+	}
+	rows, err := s.st.PageArtifacts(r.Context(), s.st.Reader(), job.ID, attempt, key.ID, limit+1)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	out := make([]artifactJSON, 0, len(rows))
-	for i := range rows {
-		out = append(out, toArtifactJSON(&rows[i]))
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"attempt": attempt, "artifacts": out})
+	result := pageFrom(rows, limit, scope, func(a store.Artifact) store.PageKey {
+		return store.PageKey{ID: a.Path}
+	}, func(a store.Artifact) artifactJSON { return toArtifactJSON(&a) })
+	writeJSON(w, http.StatusOK, struct {
+		page[artifactJSON]
+		Attempt   int            `json:"attempt"`
+		Artifacts []artifactJSON `json:"artifacts"`
+	}{result, attempt, result.Items})
 }
 
 // handleGetArtifact streams one artifact from the store with the row's

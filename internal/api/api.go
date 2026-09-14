@@ -211,7 +211,7 @@ func (s *Server) handleSubmitRun(w http.ResponseWriter, r *http.Request) {
 			s.cfg.Metrics.JobsTotal.WithLabelValues(store.JobQueued).Inc()
 		}
 	}
-	writeJSON(w, http.StatusCreated, runDetail(run, jobs))
+	writeJSON(w, http.StatusCreated, runDetail(run, jobs, len(jobs)))
 }
 
 // readMultipartSubmit returns the "pipeline" part of a multipart submit
@@ -271,7 +271,7 @@ func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, runDetail(run, jobs))
+	s.writeRunDetail(w, r, http.StatusOK, run, jobs)
 }
 
 // handleCancelRun cancels a run: jobs that have not started are cancelled
@@ -294,7 +294,7 @@ func (s *Server) handleCancelRun(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, runDetail(run, jobs))
+	s.writeRunDetail(w, r, http.StatusAccepted, run, jobs)
 }
 
 func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
@@ -349,15 +349,16 @@ type eventJSON struct {
 }
 
 type runnerJSON struct {
-	ActiveJobs   int               `json:"active_jobs"`
-	ID           string            `json:"id"`
-	Name         string            `json:"name"`
-	Labels       map[string]string `json:"labels"`
-	Capacity     int               `json:"capacity"`
-	State        string            `json:"state"`
-	Version      string            `json:"version"`
-	LastSeenAt   int64             `json:"last_seen_at"`
-	RegisteredAt int64             `json:"registered_at"`
+	LastHeartbeatAt int64             `json:"last_heartbeat_at,omitempty"`
+	ActiveJobs      int               `json:"active_jobs"`
+	ID              string            `json:"id"`
+	Name            string            `json:"name"`
+	Labels          map[string]string `json:"labels"`
+	Capacity        int               `json:"capacity"`
+	State           string            `json:"state"`
+	Version         string            `json:"version"`
+	LastSeenAt      int64             `json:"last_seen_at"`
+	RegisteredAt    int64             `json:"registered_at"`
 }
 
 func toRunJSON(r *store.Run) runJSON {
@@ -387,14 +388,29 @@ func toRunnerJSON(r *store.Runner) runnerJSON {
 		labels = map[string]string{}
 	}
 	return runnerJSON{ID: r.ID, Name: r.Name, Labels: labels, Capacity: r.Capacity, State: r.State,
-		Version: r.Version, LastSeenAt: r.LastSeenAt, RegisteredAt: r.RegisteredAt}
+		Version: r.Version, LastSeenAt: r.LastSeenAt, RegisteredAt: r.RegisteredAt, LastHeartbeatAt: r.LastHeartbeatAt}
 }
 
 // runDetail is the GET /api/runs/{id} and POST /api/runs body: the run plus
 // a summary of each job.
-func runDetail(run *store.Run, jobs []store.Job) map[string]any {
+func (s *Server) writeRunDetail(w http.ResponseWriter, r *http.Request, status int, run *store.Run, jobs []store.Job) {
+	count := len(jobs)
+	if count > defaultPageSize {
+		total, err := s.st.RunJobCount(r.Context(), run.ID)
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		count = total
+	}
+	writeJSON(w, status, runDetail(run, jobs, count))
+}
+
+func runDetail(run *store.Run, jobs []store.Job, count int) map[string]any {
 	result := jobPage(jobs, defaultPageSize, runJobsScope(run.ID))
-	return map[string]any{"run": toRunJSON(run), "jobs": result.Items,
+	summary := toRunJSON(run)
+	summary.JobCount = count
+	return map[string]any{"run": summary, "jobs": result.Items,
 		"jobs_next_cursor": result.Next, "jobs_has_more": result.More}
 }
 

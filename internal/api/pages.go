@@ -221,12 +221,13 @@ func (s *Server) handleListJobAttempts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListRunners(w http.ResponseWriter, r *http.Request) {
-	scope := scopeKey("runners")
+	name := r.URL.Query().Get("name")
+	scope := scopeKey("runners", name)
 	limit, key, ok := readPage(w, r, scope, true)
 	if !ok {
 		return
 	}
-	rows, err := s.st.PageRunners(r.Context(), key, limit+1)
+	rows, err := s.st.PageRunners(r.Context(), key, limit+1, name)
 	if err != nil {
 		s.internalError(w, r, err)
 		return

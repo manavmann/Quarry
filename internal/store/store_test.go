@@ -38,8 +38,8 @@ func TestMigrateFreshDB(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	v, err := s.SchemaVersion(ctx)
-	if err != nil || v != 9 {
-		t.Fatalf("SchemaVersion = %d, %v; want 9", v, err)
+	if err != nil || v != 10 {
+		t.Fatalf("SchemaVersion = %d, %v; want 10", v, err)
 	}
 	for _, tbl := range []string{"runs", "jobs", "job_deps", "runners", "events", "log_chunks", "artifacts", "job_attempts", "idempotency_records"} {
 		var n int

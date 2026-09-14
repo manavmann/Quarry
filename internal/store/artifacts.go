@@ -57,8 +57,12 @@ func (s *Store) GetArtifact(ctx context.Context, q Querier, jobID string, attemp
 
 // ListArtifacts returns an attempt's artifacts in path order.
 func (s *Store) ListArtifacts(ctx context.Context, q Querier, jobID string, attempt int) ([]Artifact, error) {
+	return s.PageArtifacts(ctx, q, jobID, attempt, "", -1)
+}
+
+func (s *Store) PageArtifacts(ctx context.Context, q Querier, jobID string, attempt int, after string, limit int) ([]Artifact, error) {
 	rows, err := q.QueryContext(ctx,
-		`SELECT `+artifactCols+` FROM artifacts WHERE job_id = ? AND attempt = ? ORDER BY path`, jobID, attempt)
+		`SELECT `+artifactCols+` FROM artifacts WHERE job_id = ? AND attempt = ? AND path > ? ORDER BY path LIMIT ?`, jobID, attempt, after, limit)
 	if err != nil {
 		return nil, fmt.Errorf("store: list artifacts %s/%d: %w", jobID, attempt, err)
 	}

@@ -162,14 +162,14 @@ func (s *Store) SetRunState(ctx context.Context, tx *sql.Tx, runID, from, to str
 // unknown runner is registered with its id as name and no labels.
 func (s *Store) TouchRunner(ctx context.Context, tx *sql.Tx, runnerID string) error {
 	now := s.now()
-	res, err := tx.ExecContext(ctx, `UPDATE runners SET last_seen_at = ?, state = ? WHERE id = ?`, now, RunnerOnline, runnerID)
+	res, err := tx.ExecContext(ctx, `UPDATE runners SET last_seen_at = ?, state = ?, last_heartbeat_at = ? WHERE id = ?`, now, RunnerOnline, now, runnerID)
 	if err != nil {
 		return fmt.Errorf("store: touch runner %s: %w", runnerID, err)
 	}
 	if n, _ := res.RowsAffected(); n == 1 {
 		return nil
 	}
-	return s.UpsertRunner(ctx, tx, &Runner{ID: runnerID, Name: runnerID})
+	return s.UpsertRunner(ctx, tx, &Runner{ID: runnerID, Name: runnerID, LastHeartbeatAt: now})
 }
 
 // ListExpiredLeases returns every running job whose lease_expires_at is
