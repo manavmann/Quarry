@@ -3,7 +3,9 @@ WORKDIR /build
 RUN npm install --global pnpm@12.28.0
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
-COPY web/ ./
+COPY web/index.html web/vite.config.ts web/tsconfig.json ./
+COPY web/server ./server
+COPY web/src ./src
 RUN pnpm build
 
 FROM node:24.24.0-alpine
