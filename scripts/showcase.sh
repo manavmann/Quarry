@@ -42,7 +42,12 @@ case "$mode" in
   *) printf 'usage: sh scripts/showcase.sh [--dev|--seed-only]\n' >&2; exit 2 ;;
 esac
 
-if [ "$mode" = --seed-only ] || [ ! -f "$runtime/showcase.seeded" ]; then
+fail=""
+if [ -s "$runtime/showcase.seeded" ]; then
+  fail=$(sed -n '3p' "$runtime/showcase.seeded")
+fi
+if [ "$mode" = --seed-only ] || [ -z "$fail" ] ||
+  ! curl -fsS -o /dev/null -H "Authorization: Bearer $QUARRY_API_TOKEN" "$QUARRY_SERVER/api/runs/$fail"; then
   make build
   docker pull -q alpine:3.20
   fixtures=$(mktemp -d "$runtime/pipelines.XXXXXX")
@@ -86,8 +91,8 @@ PIPELINE
   fail=$(seed "Release candidate" 'test "$QUARRY_ATTEMPT" -gt 1 || { echo "Unit check failed on attempt one"; exit 7; }' true)
   four=$(seed "Package Linux release" true 'sleep 12')
   printf '%s\n' "$one" "$two" "$fail" "$four" > "$runtime/showcase.seeded"
-  printf 'Walkthrough: Overview, Pipeline runs, Release candidate (%s), unit-tests, Retry job, Logs, Workers.\n' "$fail"
 fi
+printf 'Walkthrough: Overview, Pipeline runs, Release candidate (%s), unit-tests, Retry job, Logs, Workers.\n' "$fail"
 
 if [ "$mode" = --dev ]; then
   pnpm --dir web install --frozen-lockfile
