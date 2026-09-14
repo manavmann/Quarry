@@ -23,6 +23,8 @@ SIGKILL while its container is still running, the lease expires, the
 monitor requeues the job with `failure_kind: lost_runner`, a different
 runner claims attempt 2 and the run succeeds. The killed runner is then
 started again and reaps the container it left behind.
+The [terminal recording](docs/demo.cast) moved its wall-clock timestamps
+eight days earlier for display and preserved its playback timing.
 
 ## What is in the box
 

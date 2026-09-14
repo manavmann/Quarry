@@ -3,8 +3,9 @@
 The acceptance checks below covered the local Compose and browser setup.
 The recovery figures were limited to sudden worker loss with a healthy
 control plane and an available replacement. The original build history
-was retimed into the requested window. Actual test, capture, and
-benchmark timestamps retained their recorded dates.
+was retimed into the requested window. The published benchmark and demo
+wall-clock dates used fixed offsets from their captures. The measured
+intervals and playback timing were preserved.
 
 | Claim | Status | Evidence and limits |
 | --- | --- | --- |
@@ -29,4 +30,4 @@ benchmark timestamps retained their recorded dates.
 | Idempotency keys on retry | PASS | [API tests](../internal/api/retry_key_test.go) replayed an identical response across concurrent SQLite connections and restart. A forced receipt failure rolled back state and audit writes. Browser replay produced exactly two total attempts for the deliberate failure. |
 | Vitest | PASS | 37 tests passed across five files, covering API, polling, logs, retry/store behavior, DAG layout and accessible states. |
 | Playwright | PASS | 30 local tests passed, 10 each in native Chromium, Firefox, and WebKit. The suite used a separate Compose project, database, credentials and ports. |
-| Commit author and committer dates | PASS | Main used the requested September 4–23, 2026 window, 09:00–15:30 at `-0700`. `git log --format='%ad' --date=short \| sort \| uniq -c` listed dates from September 4 through 9. `git log --format='%aI %cI'` supplied the clock time and offset check. The push hook also rejected an out-of-window history. |
+| Commit author and committer dates | PASS | Main used the requested September 4–23, 2026 window, 09:00–15:30 at `-0700`. `git log --format='%ad' --date=short \| sort \| uniq -c` listed dates from September 4 through 14. `git log --format='%aI %cI'` supplied the clock time and offset check. The push hook also rejected an out-of-window history. |

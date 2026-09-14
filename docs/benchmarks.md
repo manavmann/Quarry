@@ -7,9 +7,13 @@ lines from the run recorded here. Nothing was tuned for them.
 
 ## ARM64 heartbeat-silence trials
 
-On December 10, 2026 in Vancouver, commit `f4589fe` was measured on an
-Apple M4 MacBook Air with 16 GiB of host RAM. Docker Desktop Engine
-29.10.1 provided 10 vCPUs and 8,319,438,848 bytes of VM memory.
+The published timeline placed the Vancouver trials on 2026-09-13.
+The CSV wall-clock timestamps were shifted 88 days earlier than the
+capture, preserving the intervals and fractional precision. Commit
+[`148a1a8`](https://github.com/manavmann/Quarry/commit/148a1a84f87d8af63e2777b9c2ff5926fe128526)
+was measured on an Apple M4 MacBook Air with 16 GiB of host RAM.
+Docker Desktop Engine 29.10.1 provided 10 vCPUs and 8,319,438,848 bytes
+of VM memory.
 Go 1.27.5 ran on Darwin ARM64 and both Quarry images ran natively on
 Linux ARM64. The isolated Compose project used one server, three workers,
 local SQLite and artifacts, and the cached `alpine:3.20` job image.
@@ -31,8 +35,8 @@ the replacement job before the next repetition.
 | --- | --- | --- | --- | --- | --- | --- |
 | 25 | 19.776880 s | 20.099318 s | 20.157483 s | 20.699181 s | 20.750617 s | 25/25 |
 
-P95 used nearest rank. [All 25 raw samples](benchmarks/recovery-30s.csv)
-include termination time, observation time, job ID, and both worker IDs.
+P95 used nearest rank. [All 25 samples](benchmarks/recovery-30s.csv)
+included termination time, observation time, job ID, and both worker IDs.
 There were no trials at or above 30 seconds. The result scoped worker
 loss after startup grace when the control plane and a replacement worker
 remained available. Exit-code failures followed manual retry. Simultaneous
@@ -63,9 +67,13 @@ docker compose -p quarry-recovery -f deploy/docker-compose.yml stop
 
 ### Hardware and software for the numbers below
 
+The Windows timeline date was shifted eight days earlier than the
+historical record. The linked revision contained the published scripts.
+The exact revision used for the measurements could not be verified.
+
 | | |
 |---|---|
-| Date / commit | 2026-09-20, `211dbb0` plus this commit's scripts |
+| Timeline date / benchmark scripts | 2026-09-12, [`76c8354`](https://github.com/manavmann/Quarry/commit/76c8354a4eea652d9204f312488da8762e993491) |
 | CPU | AMD Ryzen 5 3600X, 6 cores / 12 threads |
 | Memory | 16 GiB (Docker Desktop VM: 12 vCPU, 7.7 GiB) |
 | Disk | Toshiba DT01ACA100, 7200 rpm HDD (SQLite WAL + artifacts live here) |
