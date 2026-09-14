@@ -238,11 +238,11 @@ if "$quarry" watch "$run"; then
         curl -fsS "$bucket" | grep -o "\"key\":\"[^\"]*\"" | grep "jobs/$pkg/" ||
           fail "no object for job $pkg in the coordinator's bucket"
       else
-        echo "Download with:  QUARRY_TOKEN=$QUARRY_TOKEN $quarry artifacts $pkg --download out"
+        echo "Download with:  QUARRY_TOKEN=\"\$QUARRY_TOKEN\" $quarry artifacts $pkg --download out"
       fi
     fi
   fi
-  echo "Events:         QUARRY_TOKEN=$QUARRY_TOKEN $quarry events $run"
+  echo "Events:         QUARRY_TOKEN=\"\$QUARRY_TOKEN\" $quarry events $run"
   echo "Tear down with: $0 down"
 else
   status=$?

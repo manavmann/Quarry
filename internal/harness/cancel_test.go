@@ -49,6 +49,13 @@ jobs:
 	waitAttempt(t, h, run.Run.ID, "build", 1)
 	waitAttempt(t, h, run.Run.ID, "lint", 1)
 	WaitFor(t, func() bool { return len(h.Executions()) == 2 }, "both executors to start")
+	// Start the request midway between observed heartbeats so wall-clock
+	// timer jitter cannot consume the full interval before the next tick.
+	WaitFor(t, func() bool {
+		beat := h.ags[0].net.lastBeat.Load()
+		age := time.Since(time.Unix(0, beat))
+		return beat > 0 && age >= hb/2 && age < 3*hb/4
+	}, "the midpoint after an observed heartbeat")
 
 	start := time.Now()
 	deadline := time.NewTimer(hb)

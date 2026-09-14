@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -41,6 +42,8 @@ const Token = "harness-token"
 
 // Opts sizes and times a harness. Zero values take the defaults below.
 type Opts struct {
+	// Executor optionally replaces the fake executor for an agent.
+	Executor func(name string) executor.Executor
 	// Agents is how many runners to start. Default 1.
 	Agents int
 	// Capacity is each runner's concurrent job slots. Default 2.
@@ -94,7 +97,7 @@ type Harness struct {
 // registered id.
 type runner struct {
 	name  string
-	exec  *executor.FakeExecutor
+	exec  executor.Executor
 	net   *agentTransport
 	agent *agent.Agent
 	stop  context.CancelFunc
@@ -154,9 +157,13 @@ func New(t *testing.T, opts Opts) *Harness {
 	h.blobs = &faultStore{Store: blobs}
 	h.StartServer()
 	for i := 0; i < opts.Agents; i++ {
-		r := &runner{name: "agent-" + strconv.Itoa(i), exec: executor.NewFake(), net: &agentTransport{}}
+		fake := executor.NewFake()
+		r := &runner{name: "agent-" + strconv.Itoa(i), exec: fake, net: &agentTransport{}}
+		if opts.Executor != nil {
+			r.exec = opts.Executor(r.name)
+		}
 		h.ags = append(h.ags, r)
-		h.execs = append(h.execs, r.exec)
+		h.execs = append(h.execs, fake)
 		h.startAgent(i)
 	}
 	return h
@@ -220,6 +227,11 @@ func (h *Harness) StartServer() {
 func (h *Harness) close() {
 	for i := range h.ags {
 		h.stopAgent(i)
+		if closer, ok := h.ags[i].exec.(io.Closer); ok {
+			if err := closer.Close(); err != nil {
+				h.t.Errorf("harness: close executor: %v", err)
+			}
+		}
 	}
 	h.StopServer()
 }
@@ -325,14 +337,22 @@ func (h *Harness) Restart(i int) {
 // MuteHeartbeats makes agent i's heartbeat requests fail at the transport
 // (or lets them through again): the runner keeps executing, but its
 // leases stop being extended, as with a partitioned or wedged runner.
-// It does not wait for a heartbeat already past the transport, so mute
-// before the agent holds an attempt when a test then moves the clock.
-func (h *Harness) MuteHeartbeats(i int, mute bool) { h.ags[i].net.muteHB.Store(mute) }
+// Changing the fault waits for any heartbeat transaction in flight.
+func (h *Harness) MuteHeartbeats(i int, mute bool) {
+	net := h.ags[i].net
+	net.heartbeat.Lock()
+	defer net.heartbeat.Unlock()
+	net.muteHB.Store(mute)
+}
 
 // agentTransport is one agent's network path to the server. It drops
 // heartbeats while muteHB is set and everything while dead is set; the
 // rest goes through the default transport.
-type agentTransport struct{ muteHB, dead atomic.Bool }
+type agentTransport struct {
+	muteHB, dead atomic.Bool
+	lastBeat     atomic.Int64
+	heartbeat    sync.RWMutex
+}
 
 var (
 	errMuted = errors.New("harness: heartbeat dropped")
@@ -340,13 +360,22 @@ var (
 )
 
 func (t *agentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	heartbeat := strings.HasSuffix(req.URL.Path, "/api/runner/heartbeat")
+	if heartbeat {
+		t.heartbeat.RLock()
+		defer t.heartbeat.RUnlock()
+	}
 	if t.dead.Load() {
 		return nil, errDead
 	}
-	if t.muteHB.Load() && strings.HasSuffix(req.URL.Path, "/api/runner/heartbeat") {
+	if t.muteHB.Load() && heartbeat {
 		return nil, errMuted
 	}
-	return http.DefaultTransport.RoundTrip(req)
+	response, err := http.DefaultTransport.RoundTrip(req)
+	if heartbeat && err == nil && response.StatusCode == http.StatusOK {
+		t.lastBeat.Store(time.Now().UnixNano())
+	}
+	return response, err
 }
 
 // AgentName is the name agent i registers with.
