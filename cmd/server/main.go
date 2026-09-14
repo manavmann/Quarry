@@ -42,16 +42,16 @@ import (
 const shutdownTimeout = 10 * time.Second
 
 type config struct {
-	listen   string
-	dbPath   string
-	apiToken string
-	showcase time.Time
-	leaseTTL time.Duration
-	maxAtt   int
-	logCap   int64
-	backend  string // "local" or "remote"
-	blobDir  string
-	remote   remote.Config
+	listen       string
+	dbPath       string
+	apiToken     string
+	fixtureStart time.Time
+	leaseTTL     time.Duration
+	maxAtt       int
+	logCap       int64
+	backend      string // "local" or "remote"
+	blobDir      string
+	remote       remote.Config
 }
 
 func loadConfig() (config, error) {
@@ -73,12 +73,12 @@ func loadConfig() (config, error) {
 	if c.apiToken == "" {
 		return c, errors.New("QUARRY_API_TOKEN must be set")
 	}
-	if value := os.Getenv("QUARRY_SHOWCASE_CLOCK"); value != "" {
+	if value := os.Getenv("QUARRY_FIXTURE_START"); value != "" {
 		at, err := time.Parse(time.RFC3339, value)
 		if err != nil {
-			return c, fmt.Errorf("QUARRY_SHOWCASE_CLOCK: %w", err)
+			return c, fmt.Errorf("QUARRY_FIXTURE_START: %w", err)
 		}
-		c.showcase = at
+		c.fixtureStart = at
 	}
 	switch c.backend {
 	case "local":
@@ -155,9 +155,9 @@ func run(logger *slog.Logger) error {
 	defer stop()
 
 	var options []store.Option
-	epoch := cfg.showcase.UnixMilli()
+	epoch := cfg.fixtureStart.Add(fixtureClockOffset).UnixMilli()
 	origin := time.Now()
-	if !cfg.showcase.IsZero() {
+	if !cfg.fixtureStart.IsZero() {
 		options = append(options, store.WithClock(func() int64 {
 			return epoch + time.Since(origin).Milliseconds()
 		}))
@@ -167,7 +167,7 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	defer st.Close()
-	if !cfg.showcase.IsZero() {
+	if !cfg.fixtureStart.IsZero() {
 		last, err := st.ShowcaseLastActivity(ctx)
 		if err != nil {
 			return err
@@ -193,7 +193,7 @@ func run(logger *slog.Logger) error {
 		Artifacts: blobs,
 	})
 	var handler http.Handler = h
-	if !cfg.showcase.IsZero() {
+	if !cfg.fixtureStart.IsZero() {
 		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Quarry-Clock", strconv.FormatInt(st.Now(), 10))
 			h.ServeHTTP(w, r)

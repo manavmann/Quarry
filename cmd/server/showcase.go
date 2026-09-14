@@ -11,22 +11,24 @@ import (
 	"quarry/internal/store"
 )
 
+const fixtureClockOffset = 48*time.Hour + 12*time.Minute
+
 // showcase-run is a local maintenance command for the demo database.
 // It has no HTTP endpoint and only operates with the showcase clock enabled.
 func showcaseRun(args []string) (err error) {
 	if len(args) < 3 || len(args) > 4 {
-		return errors.New("usage: server showcase-run <run-id> <created-at> <state> [source-db]")
+		return errors.New("usage: server showcase-run <run-id> <fixture-offset> <state> [source-db]")
 	}
 	cfg, err := loadConfig()
 	if err != nil {
 		return err
 	}
-	if cfg.showcase.IsZero() {
-		return errors.New("showcase-run requires QUARRY_SHOWCASE_CLOCK")
+	if cfg.fixtureStart.IsZero() {
+		return errors.New("showcase-run requires QUARRY_FIXTURE_START")
 	}
-	at, err := time.Parse(time.RFC3339, args[1])
+	offset, err := time.ParseDuration(args[1])
 	if err != nil {
-		return fmt.Errorf("showcase created_at: %w", err)
+		return fmt.Errorf("fixture offset: %w", err)
 	}
 	var source string
 	if len(args) == 4 {
@@ -47,5 +49,6 @@ func showcaseRun(args []string) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, st.Close()) }()
-	return st.PlaceShowcaseRun(ctx, args[0], at.UnixMilli(), args[2], source)
+	createdAt := cfg.fixtureStart.Add(offset).UnixMilli()
+	return st.PlaceShowcaseRun(ctx, args[0], createdAt, args[2], source)
 }

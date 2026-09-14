@@ -23,7 +23,7 @@ export QUARRY_API_ORIGIN="$QUARRY_SERVER"
 export QUARRY_DASHBOARD_PORT="${QUARRY_DASHBOARD_PORT:-8081}"
 legacy_db="${QUARRY_SHOWCASE_SOURCE_DB:-${QUARRY_DB:-/var/lib/quarry/quarry.db}}"
 export QUARRY_DB="${QUARRY_SHOWCASE_DB:-/var/lib/quarry/showcase.db}"
-export QUARRY_SHOWCASE_CLOCK="2026-09-14T10:12:00-07:00"
+export QUARRY_FIXTURE_START="2026-09-12T10:00:00-07:00"
 if [ "$QUARRY_DB" = "$legacy_db" ]; then
   printf 'The showcase requires a separate SQLite database.\n' >&2
   exit 1
@@ -86,7 +86,7 @@ PIPELINE
   bin/quarry run -C "$fixtures" -f "$fixtures/pipeline.yml"
 }
 
-date_run() {
+place_run() {
   compose exec -T server server showcase-run "$@"
 }
 
@@ -97,7 +97,7 @@ save_run() {
 
 place_fixture() {
   slot=$1
-  created_at=$2
+  offset=$2
   outcome=$3
   shift 3
   marker="$runtime/showcase-september/$slot"
@@ -107,7 +107,7 @@ place_fixture() {
       run=$(cat "$marker")
       # A prior invocation may have left this fixture running.
       bin/quarry watch "$run" >/dev/null || true
-      if date_run "$run" "$created_at" "$outcome"; then
+      if place_run "$run" "$offset" "$outcome"; then
         printf '%s\n' "$run"
         return
       else
@@ -117,7 +117,7 @@ place_fixture() {
     elif [ -s "$runtime/showcase.seeded" ]; then
       run=$(sed -n "${slot}p" "$runtime/showcase.seeded")
       if [ -n "$run" ]; then
-        if date_run "$run" "$created_at" "$outcome" "$legacy_db"; then
+        if place_run "$run" "$offset" "$outcome" "$legacy_db"; then
           save_run "$marker" "$run"
           printf '%s\n' "$run"
           return
@@ -133,15 +133,15 @@ place_fixture() {
   run=$(seed "$@")
   save_run "$marker" "$run"
   bin/quarry watch "$run" >/dev/null || true
-  date_run "$run" "$created_at" "$outcome"
+  place_run "$run" "$offset" "$outcome"
   printf '%s\n' "$run"
 }
 
-place_fixture 1 2026-09-12T10:00:00-07:00 succeeded "Publish toolchain" true true >/dev/null
-place_fixture 2 2026-09-13T14:25:00-07:00 succeeded "Verify main branch" true true >/dev/null
-fail=$(place_fixture 3 2026-09-14T10:02:00-07:00 failed "Release candidate" \
+place_fixture 1 0s succeeded "Publish toolchain" true true >/dev/null
+place_fixture 2 28h25m succeeded "Verify main branch" true true >/dev/null
+fail=$(place_fixture 3 48h2m failed "Release candidate" \
   'test "$QUARRY_ATTEMPT" -gt 1 || { echo "Unit check failed on attempt one"; exit 7; }' true)
-place_fixture 4 2026-09-14T10:07:00-07:00 succeeded "Package Linux release" true 'sleep 12' >/dev/null
+place_fixture 4 48h7m succeeded "Package Linux release" true 'sleep 12' >/dev/null
 printf 'Walkthrough: Overview, Pipeline runs, Release candidate (%s), unit-tests, Retry job, Logs, Workers.\n' "$fail"
 
 if [ "$mode" = --dev ]; then

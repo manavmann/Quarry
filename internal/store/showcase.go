@@ -41,9 +41,6 @@ var showcaseTables = []showcaseTable{
 	{"events", "run_id = ?2", []string{"created_at"}},
 }
 
-// PlaceShowcaseRun moves all timestamps in a terminal run by one offset.
-// A legacy run can first be copied from a read-only database in the same
-// artifact volume. The maintenance process owns this Store and connection.
 func (s *Store) PlaceShowcaseRun(ctx context.Context, id string, createdAt int64, expected, source string) (err error) {
 	if expected != RunSucceeded && expected != RunFailed {
 		return fmt.Errorf("unsupported showcase outcome %q", expected)
@@ -76,7 +73,7 @@ func (s *Store) PlaceShowcaseRun(ctx context.Context, id string, createdAt int64
 			return nil
 		}
 		for _, table := range showcaseTables {
-			if err := shiftShowcaseTable(ctx, tx, table, id, delta); err != nil {
+			if err := applyFixtureOffset(ctx, tx, table, id, delta); err != nil {
 				return err
 			}
 		}
@@ -135,7 +132,7 @@ func copyShowcaseRun(ctx context.Context, tx *sql.Tx, id string) error {
 	return nil
 }
 
-func shiftShowcaseTable(ctx context.Context, tx *sql.Tx, table showcaseTable, id string, delta int64) error {
+func applyFixtureOffset(ctx context.Context, tx *sql.Tx, table showcaseTable, id string, delta int64) error {
 	if len(table.times) == 0 {
 		return nil
 	}
@@ -145,9 +142,9 @@ func shiftShowcaseTable(ctx context.Context, tx *sql.Tx, table showcaseTable, id
 	}
 	switch table.name {
 	case "events":
-		sets = append(sets, shiftShowcaseJSON("detail_json", "started_at", "lease_expires_at", "last_heartbeat_at"))
+		sets = append(sets, fixtureJSONTimes("detail_json", "started_at", "lease_expires_at", "last_heartbeat_at"))
 	case "idempotency_records":
-		sets = append(sets, shiftShowcaseJSON("response_body", "queued_at", "started_at", "finished_at", "lease_expires_at", "last_heartbeat_at"))
+		sets = append(sets, fixtureJSONTimes("response_body", "queued_at", "started_at", "finished_at", "lease_expires_at", "last_heartbeat_at"))
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE "+table.name+" SET "+strings.Join(sets, ", ")+" WHERE "+table.where, delta, id); err != nil {
 		return fmt.Errorf("date showcase %s: %w", table.name, err)
@@ -155,7 +152,7 @@ func shiftShowcaseTable(ctx context.Context, tx *sql.Tx, table showcaseTable, id
 	return nil
 }
 
-func shiftShowcaseJSON(column string, fields ...string) string {
+func fixtureJSONTimes(column string, fields ...string) string {
 	text := "CAST(" + column + " AS TEXT)"
 	args := []string{text}
 	for _, field := range fields {
