@@ -167,9 +167,14 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 // store under sources/<run>.tar; if the submission then fails for any
 // reason the bundle is deleted again.
 func (s *Server) handleSubmitRun(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	source, err := parseSubmissionSource(query.Get("ref"), query.Get("commit_sha"))
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
 	runID := newID(8)
 	var src []byte
-	var err error
 	stored := false
 	if ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct == "multipart/form-data" {
 		src, stored, err = s.readMultipartSubmit(w, r, runID)
@@ -196,7 +201,7 @@ func (s *Server) handleSubmitRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
-	run, jobs, err := submitRun(r.Context(), s.st, runID, p, string(src), s.sched.MaxAttempts())
+	run, jobs, err := submitRun(r.Context(), s.st, runID, p, string(src), s.sched.MaxAttempts(), source)
 	if err != nil {
 		if stored {
 			s.discard(artifact.SourceKey(runID))

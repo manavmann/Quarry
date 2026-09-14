@@ -100,3 +100,28 @@ func TestLogCursorFollowsLateChunksAndBindsAttempt(t *testing.T) {
 		t.Fatalf("wrong-attempt cursor returned %d", resp.StatusCode)
 	}
 }
+
+func TestSubmittedGitSourceIsPersistedAndSearchable(t *testing.T) {
+	srv, _ := newTestServer(t)
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	var created runDetailJSON
+	path := "/api/runs?ref=refs%2Fheads%2Frelease-4&commit_sha=" + sha
+	if resp := do(t, srv, "POST", path, validYAML, &created); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("submit status = %d", resp.StatusCode)
+	}
+	if created.Run.Ref != "refs/heads/release-4" || created.Run.CommitSHA != sha {
+		t.Fatalf("submitted metadata = %+v", created.Run)
+	}
+	var page struct {
+		Items []runJSON `json:"items"`
+	}
+	do(t, srv, "GET", "/api/runs?q=refs%2Fheads%2Frelease-4", "", &page)
+	if len(page.Items) != 1 || page.Items[0].ID != created.Run.ID || page.Items[0].JobCount != len(created.Jobs) {
+		t.Fatalf("matching page = %+v", page.Items)
+	}
+	for _, url := range []string{"/api/runs?ref=line%0Abreak", "/api/runs?commit_sha=deadbeef"} {
+		if resp := do(t, srv, "POST", url, validYAML, nil); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("invalid metadata accepted: %s", url)
+		}
+	}
+}

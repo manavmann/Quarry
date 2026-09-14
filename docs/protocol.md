@@ -393,6 +393,12 @@ output.
 
 ## Dashboard collections
 
+`POST /api/runs` accepted optional `ref` and `commit_sha` query
+parameters. The CLI recorded the checked-out Git base of a workspace
+when available. The SHA described the base commit, and a workspace
+bundle could also include local edits.
+
+
 The authenticated collection routes returned `items`, `next_cursor` and
 `has_more`. The default page had 50 rows and the maximum was 200. The
 server probed one additional row. It returned 400 for malformed cursors,

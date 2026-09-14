@@ -139,7 +139,7 @@ func (a *App) runCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("bundle %s: %w", dir, err)
 			}
-			d, err := a.client.Submit(ctx, multipartBody(pipeline, bundle.Name()))
+			d, err := a.client.submit(ctx, multipartBody(pipeline, bundle.Name()), workspaceRevision(ctx, dir))
 			if err != nil {
 				return err
 			}

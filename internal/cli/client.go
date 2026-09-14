@@ -251,8 +251,23 @@ func transient(err error) bool {
 // Submit posts a multipart run: the pipeline document and the workspace
 // bundle. bundle is called per attempt and must return a fresh reader.
 func (c *Client) Submit(ctx context.Context, body func() (io.ReadCloser, string, error)) (*RunDetail, error) {
+	return c.submit(ctx, body, sourceRevision{})
+}
+
+func (c *Client) submit(ctx context.Context, body func() (io.ReadCloser, string, error), source sourceRevision) (*RunDetail, error) {
 	var d RunDetail
-	if err := c.do(ctx, http.MethodPost, "/api/runs", body, &d); err != nil {
+	path := "/api/runs"
+	query := url.Values{}
+	if source.ref != "" {
+		query.Set("ref", source.ref)
+	}
+	if source.commit != "" {
+		query.Set("commit_sha", source.commit)
+	}
+	if len(query) > 0 {
+		path += "?" + query.Encode()
+	}
+	if err := c.do(ctx, http.MethodPost, path, body, &d); err != nil {
 		return nil, err
 	}
 	return c.completeRunDetail(ctx, &d)
