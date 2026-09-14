@@ -125,6 +125,11 @@ func mustContain(t *testing.T, logs string, wants ...string) {
 func TestDockerEchoJob(t *testing.T) {
 	e := newExec(t, Config{})
 	defer assertClean(t, e)
+	// Image pull progress is independent of the container's first output.
+	// Prepare the image before checking attach-before-start on a cold daemon.
+	if err := e.ensureImage(t.Context(), testImage, io.Discard); err != nil {
+		t.Fatalf("prepare test image: %v", err)
+	}
 	s := spec("job1", "echo hello", `echo "$QUARRY_JOB/$QUARRY_RUN/$QUARRY_ATTEMPT/$CI/$GREETING"`, "pwd")
 	s.Job.Env = map[string]string{"GREETING": "hi", "CI": "false"} // CI is reserved
 
