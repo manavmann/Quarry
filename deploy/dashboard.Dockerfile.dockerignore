@@ -1,0 +1,12 @@
+**
+!web/
+!web/package.json
+!web/pnpm-lock.yaml
+!web/pnpm-workspace.yaml
+!web/index.html
+!web/vite.config.ts
+!web/tsconfig.json
+!web/server/
+!web/server/**
+!web/src/
+!web/src/**
