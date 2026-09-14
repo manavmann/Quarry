@@ -92,6 +92,7 @@ services:
       QUARRY_API_TOKEN: ${QUARRY_API_TOKEN:-dev-token}
       QUARRY_LEASE_TTL: ${QUARRY_LEASE_TTL:-30s}
       QUARRY_DB: ${QUARRY_DB:-/var/lib/quarry/quarry.db}
+      QUARRY_SHOWCASE_CLOCK: ${QUARRY_SHOWCASE_CLOCK:-}
       # local by default; remote needs the `remote` profile's cluster. The
       # server cannot depends_on a profiled service, so with the remote
       # backend it retries the bucket ensure and, failing that, is

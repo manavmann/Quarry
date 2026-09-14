@@ -1,7 +1,7 @@
 // Command server is the Quarry control plane: it opens the store, serves
 // the HTTP API and shuts down cleanly on SIGINT/SIGTERM.
 //
-// Configuration is env-only; defaults live in loadConfig:
+// Server configuration is env-only; defaults live in loadConfig:
 //
 //	QUARRY_LISTEN        address to bind             (default :8080)
 //	QUARRY_DB            SQLite database path        (default quarry.db)
@@ -45,6 +45,7 @@ type config struct {
 	listen   string
 	dbPath   string
 	apiToken string
+	showcase time.Time
 	leaseTTL time.Duration
 	maxAtt   int
 	logCap   int64
@@ -71,6 +72,13 @@ func loadConfig() (config, error) {
 	}
 	if c.apiToken == "" {
 		return c, errors.New("QUARRY_API_TOKEN must be set")
+	}
+	if value := os.Getenv("QUARRY_SHOWCASE_CLOCK"); value != "" {
+		at, err := time.Parse(time.RFC3339, value)
+		if err != nil {
+			return c, fmt.Errorf("QUARRY_SHOWCASE_CLOCK: %w", err)
+		}
+		c.showcase = at
 	}
 	switch c.backend {
 	case "local":
@@ -120,7 +128,16 @@ func main() {
 	// One JSON line per event; every line names the binary. Handlers add
 	// request_id, run_id, job_id, attempt and runner_id where they apply.
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("component", "server")
-	if err := run(logger); err != nil {
+	var err error
+	if len(os.Args) > 1 && os.Args[1] == "showcase-run" {
+		err = showcaseRun(os.Args[2:])
+		if errors.Is(err, store.ErrShowcaseRunUnavailable) {
+			os.Exit(2)
+		}
+	} else {
+		err = run(logger)
+	}
+	if err != nil {
 		logger.Error("fatal", "err", err)
 		os.Exit(1)
 	}
@@ -137,11 +154,26 @@ func run(logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	st, err := store.Open(ctx, cfg.dbPath)
+	var options []store.Option
+	epoch := cfg.showcase.UnixMilli()
+	origin := time.Now()
+	if !cfg.showcase.IsZero() {
+		options = append(options, store.WithClock(func() int64 {
+			return epoch + time.Since(origin).Milliseconds()
+		}))
+	}
+	st, err := store.Open(ctx, cfg.dbPath, options...)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
+	if !cfg.showcase.IsZero() {
+		last, err := st.ShowcaseLastActivity(ctx)
+		if err != nil {
+			return err
+		}
+		epoch = max(epoch, last+1)
+	}
 	if err := logStateCounts(ctx, st, logger); err != nil {
 		return err
 	}
@@ -160,7 +192,14 @@ func run(logger *slog.Logger) error {
 		Scheduler: scheduler.Config{LeaseTTL: cfg.leaseTTL, LogCapBytes: cfg.logCap, MaxAttempts: cfg.maxAtt},
 		Artifacts: blobs,
 	})
-	srv := &http.Server{Addr: cfg.listen, Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	var handler http.Handler = h
+	if !cfg.showcase.IsZero() {
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Quarry-Clock", strconv.FormatInt(st.Now(), 10))
+			h.ServeHTTP(w, r)
+		})
+	}
+	srv := &http.Server{Addr: cfg.listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	// The lease monitor stops with ctx; wait for it before the store closes.
 	monDone := make(chan struct{})
 	go func() {

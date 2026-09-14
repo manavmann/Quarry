@@ -3,6 +3,14 @@ const clock = new Intl.DateTimeFormat(undefined, {
   timeStyle: "short",
 });
 
+let serverClockOffset = 0;
+
+export function readServerClock(value: string | null) {
+  const millis = Number(value);
+  serverClockOffset =
+    millis > 0 && Number.isSafeInteger(millis) ? millis - Date.now() : 0;
+}
+
 export function timestamp(ms?: number): string {
   return ms ? clock.format(ms) : "—";
 }
@@ -10,7 +18,7 @@ export function timestamp(ms?: number): string {
 export function duration(
   start?: number,
   finish?: number,
-  now = Date.now(),
+  now = Date.now() + serverClockOffset,
 ): string {
   if (!start) return "—";
   const seconds = Math.max(0, Math.floor(((finish || now) - start) / 1000));

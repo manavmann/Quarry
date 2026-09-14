@@ -1,3 +1,5 @@
+import { readServerClock } from "./format";
+
 export type State =
   | "pending"
   | "queued"
@@ -133,6 +135,7 @@ export async function request<T>(
       messages[response.status] || payload.error || "Request failed.",
     );
   }
+  readServerClock(response.headers.get("X-Quarry-Clock"));
   return response.json() as Promise<T>;
 }
 

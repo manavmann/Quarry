@@ -98,6 +98,7 @@ export function dashboardGateway(settings = process.env) {
           "content-length",
           "content-disposition",
           "etag",
+          "x-quarry-clock",
           "x-request-id",
         ]) {
           if (reply.headers[key]) forwarded[key] = reply.headers[key];

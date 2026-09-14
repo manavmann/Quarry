@@ -62,7 +62,11 @@ sh scripts/showcase.sh
 Open http://127.0.0.1:8081, enter username `quarry`, and use the password
 file printed by the script. The script built the two backend images
 separately, started the dashboard and three workers, and seeded real
-pipelines on first use. It stored the local dashboard password and
+pipelines into a separate showcase database. The examples used a
+September 12–14 demo calendar. Existing showcase history was copied
+with its exact elapsed intervals, and live retries used the demo clock.
+The regular database remained available to the backend-only workflow.
+The script stored the local dashboard password and
 separate API token outside the repository under
 `${XDG_STATE_HOME:-$HOME/.local/state}/quarry`, with owner-only access.
 
@@ -81,7 +85,7 @@ workers, heartbeat and contact timestamps, and active assignments.
 `sh scripts/showcase.sh --dev` started the same backend and the Vite
 dashboard on http://127.0.0.1:5173. Node 24 and pnpm 12.28.0 were used for
 local frontend work. To add another set of examples to a running
-cluster, run `sh scripts/showcase.sh --seed-only`.
+showcase, run `sh scripts/showcase.sh --seed-only`.
 
 Stop the Compose environment and keep its database and artifacts:
 

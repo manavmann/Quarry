@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { allPages, api, query, request } from "../src/lib/api";
+import { duration } from "../src/lib/format";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -22,6 +23,24 @@ test("job client escapes IDs and passes cancellation through fetch", async () =>
     credentials: "same-origin",
     signal,
   });
+});
+
+test("showcase time keeps live durations on the server calendar", async () => {
+  const demo = Date.parse("2026-09-14T17:12:10Z");
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({}, { headers: { "X-Quarry-Clock": String(demo) } }),
+      )
+      .mockResolvedValueOnce(Response.json({})),
+  );
+  await api.overview();
+  expect(duration(demo - 4_000)).toBe("4s");
+  expect(duration(demo - 4_000, demo - 2_000)).toBe("2s");
+  await api.overview();
+  expect(duration(Date.now() - 2_000)).toBe("2s");
 });
 
 test("authentication failure has sign-in recovery text", async () => {
