@@ -408,6 +408,14 @@ td small,
   gap: 5px;
   color: var(--muted);
 }
+.activity-filters {
+  padding-block: 7px;
+}
+.activity-filters label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 select {
   padding: 7px 9px;
   background: var(--soft);

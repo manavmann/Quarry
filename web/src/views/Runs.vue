@@ -3,7 +3,7 @@ import { ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import InputText from "primevue/inputtext";
 import Button from "primevue/button";
-import { api } from "../lib/api";
+import { api, runStates } from "../lib/api";
 import { useResource } from "../lib/polling";
 import LoadState from "../components/LoadState.vue";
 import RunsTable from "../components/RunsTable.vue";
@@ -84,16 +84,7 @@ function prev() {
         <span>Status</span>
         <select v-model="state" @change="apply">
           <option value="">All states</option>
-          <option
-            v-for="option in [
-              'pending',
-              'running',
-              'succeeded',
-              'failed',
-              'cancelled',
-            ]"
-            :key="option"
-          >
+          <option v-for="option in runStates" :key="option">
             {{ option }}
           </option>
         </select>

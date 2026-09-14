@@ -10,7 +10,7 @@ benchmark timestamps retained their recorded dates.
 | --- | --- | --- |
 | Vue 3 | PASS | Vue 3.5.47 built from the frozen [frontend manifest](../web/package.json) and rendered in the browser suite. |
 | PrimeVue | PASS | MIT PrimeVue 4.5.5 drove the controls and retry dialog. PrimeIcons 7.0.0 and the compatible MIT Aura preset were pinned. |
-| Operations dashboard | PASS | [Overview](media/operations-overview.png), searchable run history, [DAG detail](media/pipeline-graph.png), [job logs](media/job-logs.png), and the worker fleet used actual API data. |
+| Operations dashboard | PASS | The [overview](media/operations-overview.png) showed aggregate totals and paginated, status-filtered activity. Searchable run history, [DAG detail](media/pipeline-graph.png), [job logs](media/job-logs.png), and the worker fleet used actual API data. |
 | Live job status | PASS | [Polling](../web/src/lib/polling.ts) refreshed visible views and cancelled stale requests. Playwright observed a real job enter running and succeeded. |
 | Streamed logs | PASS | [Log consumption](../web/src/lib/logs.ts) backfilled and followed real container output. Tests covered split UTF-8, gaps, deduplication, reconnect and draining, with selected prior attempts available. |
 | Manual retry | PASS | [Scheduler retry](../internal/scheduler/retry.go) restored eligible descendants in SQLite. Playwright retried an exit-code failure and observed its publish job succeed. |

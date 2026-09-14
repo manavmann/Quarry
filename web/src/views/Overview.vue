@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed } from "vue";
-import { api } from "../lib/api";
+import { computed, ref } from "vue";
+import { api, runStates } from "../lib/api";
 import { useResource } from "../lib/polling";
 import LoadState from "../components/LoadState.vue";
+import PageNav from "../components/PageNav.vue";
 import RunsTable from "../components/RunsTable.vue";
 import { timestamp } from "../lib/format";
 
@@ -11,15 +12,42 @@ defineOptions({ name: "OperationsOverview" });
 const resource = useResource(
   () => "overview",
   async (signal) => {
-    const [counts, history, failures] = await Promise.all([
+    const [counts, failures] = await Promise.all([
       api.overview(signal),
-      api.runs({ limit: 8 }, signal),
       api.runs({ state: "failed", limit: 4 }, signal),
     ]);
-    return { counts, history, failures };
+    return { counts, failures };
   },
 );
 const data = resource.data;
+const selection = ref({ state: "", cursor: null as string | null });
+const previousCursors = ref<(string | null)[]>([]);
+const history = useResource(
+  () => selection.value,
+  (signal) => api.runs({ ...selection.value, limit: 8 }, signal),
+);
+const historyPage = history.data;
+
+function setStatus(event: Event) {
+  const state = (event.target as HTMLSelectElement).value;
+  previousCursors.value = [];
+  selection.value = { state, cursor: null };
+}
+
+function next() {
+  const cursor = historyPage.value?.next_cursor;
+  if (!cursor) return;
+  previousCursors.value.push(selection.value.cursor);
+  selection.value = { ...selection.value, cursor };
+}
+
+function prev() {
+  selection.value = {
+    ...selection.value,
+    cursor: previousCursors.value.pop() ?? null,
+  };
+}
+
 const metrics = computed(() => {
   const value = data.value?.counts;
   return [
@@ -86,18 +114,45 @@ const metrics = computed(() => {
       </div>
     </section>
     <div class="overview-grid">
-      <section class="panel">
+      <section class="panel" aria-labelledby="recent-activity">
         <header class="panel-header">
-          <h2>Recent activity</h2>
+          <h2 id="recent-activity">Recent activity</h2>
           <RouterLink to="/runs"
             >All runs <i class="pi pi-arrow-right" aria-hidden="true"></i
           ></RouterLink>
         </header>
-        <RunsTable
-          v-if="data.history.items.length"
-          :rows="data.history.items"
+        <div class="filters activity-filters">
+          <label>
+            <span>Status</span>
+            <select :value="selection.state" @change="setStatus">
+              <option value="">All states</option>
+              <option v-for="option in runStates" :key="option">
+                {{ option }}
+              </option>
+            </select>
+          </label>
+        </div>
+        <LoadState
+          v-if="history.error.value || !historyPage"
+          :error="history.error.value"
+          :loading="!historyPage"
+          @refresh="history.refresh"
         />
-        <LoadState v-else empty="No pipeline runs yet." />
+        <RunsTable v-if="historyPage?.items.length" :rows="historyPage.items" />
+        <LoadState
+          v-else-if="historyPage"
+          :empty="
+            selection.state
+              ? 'No pipeline runs match this status.'
+              : 'No pipeline runs yet.'
+          "
+        />
+        <PageNav
+          :previous="previousCursors.length > 0"
+          :next="historyPage?.has_more ?? false"
+          @prev="prev"
+          @next="next"
+        />
       </section>
       <section class="panel failure-panel">
         <header class="panel-header">

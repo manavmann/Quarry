@@ -64,7 +64,8 @@ pipelines on first use. It stored the local dashboard password and
 separate API token outside the repository under
 `${XDG_STATE_HOME:-$HOME/.local/state}/quarry`, with owner-only access.
 
-From **Overview**, open the **Release candidate** failure, select
+**Overview** showed cluster totals alongside paginated activity with a
+status filter. From there, open the **Release candidate** failure, select
 **unit-tests** in the graph, and review output from attempt 1. Select
 **Retry job** and confirm. The next claim increments the attempt, and
 the publish job runs after its prerequisites succeed. The log selector

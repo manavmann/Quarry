@@ -9,6 +9,14 @@ export type State =
   | "online"
   | "offline";
 
+export const runStates = [
+  "pending",
+  "running",
+  "succeeded",
+  "failed",
+  "cancelled",
+] as const satisfies readonly State[];
+
 export interface Page<T> {
   items: T[];
   next_cursor: string | null;

@@ -90,7 +90,7 @@ test.afterAll(async () => {
   await backend?.dispose();
 });
 
-test("overview shows real aggregate totals and authenticates the proxy", async ({
+test("overview authenticates, shows real totals, and pages and filters activity", async ({
   page,
 }) => {
   const anonymous = await fetch(browserURL + "/api/overview", {
@@ -113,6 +113,31 @@ test("overview shows real aggregate totals and authenticates the proxy", async (
   await expect(
     page.getByRole("heading", { name: "Recent failures" }),
   ).toBeVisible();
+  const activity = page.getByRole("region", { name: "Recent activity" });
+  const rows = activity
+    .getByRole("row")
+    .filter({ has: page.getByRole("link") });
+  const next = activity.getByRole("button", { name: "Next" });
+  const previous = activity.getByRole("button", { name: "Previous" });
+  await expect(rows).toHaveCount(8);
+  const first = await rows.first().getByRole("link").getAttribute("href");
+  expect(first).toBeTruthy();
+  await next.click();
+  await expect(rows).toHaveCount(8);
+  await expect(rows.first().getByRole("link")).not.toHaveAttribute(
+    "href",
+    first,
+  );
+  await previous.click();
+  await expect(rows.first().getByRole("link")).toHaveAttribute("href", first);
+  await next.click();
+  await activity.getByLabel("Status").selectOption("failed");
+  await expect(
+    activity.getByRole("link", { name: release.run.name, exact: true }),
+  ).toBeVisible();
+  await expect(previous).toBeDisabled();
+  for (const row of await rows.all())
+    await expect(row.getByRole("cell").nth(1)).toHaveText("failed");
 });
 
 test("run search and next page use real server cursors", async ({ page }) => {
