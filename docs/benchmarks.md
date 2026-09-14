@@ -5,7 +5,49 @@ anyone can rerun. Every script prints the environment it ran in, one
 line per repetition and a `median:` line; the tables below are those
 lines from the run recorded here. Nothing was tuned for them.
 
-## Methodology
+## ARM64 heartbeat-silence trials
+
+On December 10, 2026 in Vancouver, commit `f4589fe` was measured on an
+Apple M4 MacBook Air with 16 GiB of host RAM. Docker Desktop Engine
+29.10.1 provided 10 vCPUs and 8,319,438,848 bytes of VM memory.
+Go 1.27.5 ran on Darwin ARM64 and both Quarry images ran natively on
+Linux ARM64. The isolated Compose project used one server, three workers,
+local SQLite and artifacts, and the cached `alpine:3.20` job image.
+
+The job printed a marker from its first Docker attempt before the
+benchmark sent SIGKILL to its worker container. The start was Docker's
+actual container `FinishedAt`. The end was the driver's first observation
+of job state `running` at attempt 2 on a different worker. API observations
+were polled every 50 ms. The driver required Docker's reported termination
+time to fall within the host kill command interval, allowing 500 ms for
+host/VM clock skew. Each trial restarted the killed worker and cancelled
+the replacement job before the next repetition.
+
+| Lease | Heartbeat | Silence threshold | Silence sweep | Worker poll |
+| --- | --- | --- | --- | --- |
+| 30 s | 5 s | 20 s | 1 s | 250 ms with jitter |
+
+| Trials | Min | Median | Mean | P95 | Max | Under 30 s |
+| --- | --- | --- | --- | --- | --- | --- |
+| 25 | 19.776880 s | 20.099318 s | 20.157483 s | 20.699181 s | 20.750617 s | 25/25 |
+
+P95 used nearest rank. [All 25 raw samples](benchmarks/recovery-30s.csv)
+include termination time, observation time, job ID, and both worker IDs.
+There were no trials at or above 30 seconds. The result scoped worker
+loss after startup grace when the control plane and a replacement worker
+remained available. Exit-code failures followed manual retry. Simultaneous
+loss of the entire fleet, extended server downtime, and other workloads
+were outside these trials. These measurements were distinct from the
+historical Windows results below.
+
+```sh
+export COMPOSE_PROJECT_NAME=quarry-recovery QUARRY_RUNNER_PREFIX=recovery-
+export QUARRY_PORT=127.0.0.1:18083 QUARRY_SERVER=http://127.0.0.1:18083
+QUARRY_BENCH_TTLS=30s QUARRY_BENCH_REPS=25 sh scripts/bench/runner-loss.sh
+docker compose -p quarry-recovery -f deploy/docker-compose.yml stop
+```
+
+## Historical Windows methodology
 
 - Three repetitions of each measurement; the median is reported, with
   the p95 where a distribution is being measured. Repetition 1 of a
@@ -35,7 +77,7 @@ lines from the run recorded here. Nothing was tuned for them.
 
 ## 1. Scheduling overhead
 
-`scripts/bench/sched-overhead.sh` — the server and *N* runners with
+`sh scripts/bench/sched-overhead.sh` — the server and *N* runners with
 `QUARRY_EXECUTOR=fake` on this machine (no Docker), 100 independent
 jobs per submission. A fake job takes no time, so queued→running is
 the scheduler's claim transaction plus one HTTP round trip plus the
@@ -60,7 +102,7 @@ count — the poll interval is the whole difference.
 
 ## 2. Throughput
 
-`scripts/bench/throughput.sh` — compose cluster, 30 jobs of `true` on
+`sh scripts/bench/throughput.sh` — compose cluster, 30 jobs of `true` on
 `alpine:3.20` per submission, jobs/min from the first `queued_at` to the
 last `finished_at`. This measures the cost of creating a volume and a
 container, copying the source in, starting, waiting and removing, per
@@ -77,7 +119,7 @@ About 1.4 s of Docker per trivial job, six at a time.
 
 ## 3. Log ingestion
 
-`scripts/bench/log-ingest.sh` — compose cluster with
+`sh scripts/bench/log-ingest.sh` — compose cluster with
 `scripts/bench/compose.override.yml` raising `QUARRY_LOG_CAP` to
 256 MiB; one job emitting 50 MB of 100-byte lines (`yes … | head -c
 52428800`). MB/s and chunks/s are over the attempt's `started_at` →
@@ -98,7 +140,7 @@ base64 body, decoded, fenced and inserted in its own transaction; at
 ~300 chunks/s the server is CPU-bound on one core, which is the number
 to watch before the disk is.
 
-## 4. Runner-loss recovery
+## 4. Historical lease-expiry recovery
 
 `scripts/bench/runner-loss.sh` — compose cluster recreated with
 `QUARRY_LEASE_TTL` per row; one `sleep 600` job; `docker compose kill`
@@ -113,17 +155,17 @@ container on the way up. Expected: TTL − (age of the last heartbeat,
 | 10 s | 12.6 s | 12.7 s | 12.5 s | **12.6 s** |
 | 30 s | 31.6 s | 32.5 s | 30.4 s | **31.6 s** |
 
-Recovery is the TTL plus about two seconds; nothing but the TTL is
-worth turning. In every repetition the job ran exactly once more, on a
-different runner, and the killed runner's container was gone after its
+Historical recovery took approximately two seconds beyond the TTL. In
+each historical trial a different worker claimed attempt 2, and the
+killed runner's container was gone after its
 restart (`docker ps -a --filter label=quarry.job` empty).
 
 ## Rerunning
 
 ```sh
-scripts/bench/sched-overhead.sh     # local binaries, no Docker; ~1 min
-scripts/bench/throughput.sh         # compose up + 3×30 jobs; ~2 min after the image build
-scripts/bench/log-ingest.sh         # compose up with the log-cap override; ~1 min
+sh scripts/bench/sched-overhead.sh     # local binaries, no Docker; ~1 min
+sh scripts/bench/throughput.sh         # compose up + 3×30 jobs; ~2 min after the image build
+sh scripts/bench/log-ingest.sh         # compose up with the log-cap override; ~1 min
 scripts/bench/runner-loss.sh        # two TTLs × 3 kills; ~5 min
 ```
 

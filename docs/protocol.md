@@ -100,7 +100,7 @@ Everything below is one `BEGIN IMMEDIATE` transaction
    `job.claimed {runner_id, attempt}`.
 
 Responses: `200` with the job and its new attempt, or `204` when nothing
-matched. A runner polls this every ~1 s (±25 % jitter) while it has a
+matched. A runner polls this every ~250 ms (±25 % jitter) while it has a
 free capacity slot; a successful claim is followed by another poll at
 once. Claiming is also how an idle runner stays `online`: a runner with
 nothing running does not heartbeat.
@@ -391,6 +391,42 @@ timestamps and fields reflect what was recorded at the time. Pass a
 previous attempt number to the logs and artifact routes to read its
 output.
 
+## Dashboard collections
+
+The authenticated collection routes returned `items`, `next_cursor` and
+`has_more`. The default page had 50 rows and the maximum was 200. The
+server probed one additional row. It returned 400 for malformed cursors,
+a cursor bound to another collection or filter, and oversized limits.
+Legacy `limit=0` selected the bounded default. Continuation used the
+server-issued opaque cursor without decoding it on the client.
+
+| Route | Order and scope | Compatible response keys |
+| --- | --- | --- |
+| `GET /api/runs` | Descending creation time and ID. Optional `state` and case-insensitive `q` over run IDs, refs, commits and pipeline text. | `runs` |
+| `GET /api/runs/{id}/jobs` | Declaration position and job ID | |
+| `GET /api/runs/{id}/events` | Ascending event ID, optional legacy `after` | `events` |
+| `GET /api/runners` | Registration time and ID, optional exact `name` | `runners` |
+| `GET /api/runners/{id}/jobs` | Active assignments by position and job ID | |
+| `GET /api/jobs/{id}/attempts` | Descending attempt number | `attempts` |
+| `GET /api/jobs/{id}/artifacts` | Path within the selected attempt | `attempt`, `artifacts` |
+| `GET /api/jobs/{id}/logs` | Sequence within the selected attempt | `attempt`, `chunks`, numeric `next` |
+
+`GET /api/runs/{id}` kept the `run` and `jobs` keys and included
+`jobs_next_cursor` for any remaining jobs. `GET /api/overview` returned
+real counts grouped by run, job, and runner state in a single SQLite
+query. Runner entries exposed both the last heartbeat and the last
+contact, which also included idle claims.
+
+The log route returned `complete` after the attempt closed and its last
+page was drained, and `truncated` when output reached storage limits.
+The tail kept a continuation cursor even when `has_more` was false, so
+clients could poll it as new chunks arrived. While the attempt ran,
+cursor readers waited at sequence gaps. A closed attempt could return
+available chunks beyond a gap because stale writes were fenced. Clients
+selected an attempt explicitly, streamed base64-decoded bytes through a
+stateful UTF-8 decoder, and stopped polling after `complete`. A legacy
+`after` could be used in place of the opaque cursor.
+
 ## Fencing rule
 
 Every runner-side write — heartbeat, log chunk, artifact, completion —
@@ -557,13 +593,13 @@ sequenceDiagram
     end
 ```
 
-Reassignment latency with defaults is TTL (30 s) + up to one tick (5 s)
-+ B's next poll (~1 s). The harness tests
-`TestLostRunnerJobIsReassigned`, `TestLostRunnerExhaustsAttempts`,
-`TestServerRestartAfterLeaseTTL` and the stress suite
-`TestStressFanOutFanInWithRunnerLoss` drive this with the fake clock;
-`scripts/bench/runner-loss.sh` measures it on the compose cluster
-(`docs/benchmarks.md`: TTL + ~2 s).
+With the default configuration, the dedicated one-second sweep revoked an
+attempt after 20 seconds without a fenced heartbeat. The 30-second lease
+expiry sweep remained independent. Both paths shared the same guarded
+SQLite transition, so a race between them produced one recovery event.
+The sweeps respected the full lease-length startup grace period.
+See [the benchmark](benchmarks.md#arm64-heartbeat-silence-trials) for
+measurement details and scope.
 
 ## Retries
 

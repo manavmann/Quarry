@@ -10,10 +10,12 @@ recovery, `docs/design-decisions.md` says why it is built this way, and
 ```mermaid
 flowchart TB
     CLI["quarry CLI<br/>internal/cli"]
+    Dashboard["Vue 3 and PrimeVue dashboard"] --> Proxy["same-origin loopback proxy"]
+    Proxy --> API
 
     subgraph SERVER["cmd/server — one process, no external services"]
         API["api<br/>HTTP handlers, bearer token"]
-        SCHED["scheduler<br/>claim · heartbeat · complete · cancel<br/>lease monitor tick"]
+        SCHED["scheduler<br/>claim · heartbeat · complete · cancel<br/>lease and heartbeat sweeps"]
         STORE[("store<br/>SQLite WAL, one writer")]
         ART["artifact store<br/>local dir or remote object store"]
         MET["/metrics"]
@@ -95,19 +97,25 @@ starting another runner process with the same token.
    DAG order until the run is terminal; `quarry cancel` asks the server
    to cancel, and every running attempt is told on its next heartbeat.
 
-If a runner dies mid-job its heartbeats stop; the lease monitor (a 5 s
-tick on the server, fake clock in tests) requeues the job once the lease
-is 30 s stale and another runner picks it up as the next attempt. The
-dead runner's late writes fail the `(running, attempt)` fence. If the
-*server* restarts, nothing is requeued for one full lease TTL after boot
-so live runners can renew leases that expired during the outage. See
-`docs/failure-model.md` for every such case and the test behind it.
+When a runner died mid-job, the validated heartbeat timestamp stopped
+advancing. The one-second sweep revoked the attempt after 20 seconds of
+silence. A separate monitor handled expiry of the 30-second lease. Both
+paths used the same guarded transaction to queue a replacement or record a
+terminal worker loss. The API fenced stale writes as soon as the attempt
+left its running state. After a server restart, both sweeps respected a
+full lease-length grace period for connected workers to renew.
+
+A manual retry reopened an eligible failed run, restored skipped jobs
+whose dependencies were viable, and recorded the operator action. The
+old attempt's execution, logs and artifacts stayed available. A keyed
+request stored the accepted response in the same transaction.
 
 ## Where state lives
 
 | what                       | where                                                      |
 |----------------------------|------------------------------------------------------------|
 | runs, jobs, deps, runners  | SQLite tables (`internal/store/migrations`)                |
+| attempts and retry receipts | SQLite `job_attempts` and `idempotency_records` |
 | events (`quarry events`)   | `events` table, append-only                                |
 | logs                       | `log_chunks (job_id, attempt, seq)`, capped per attempt    |
 | artifacts + source bundles | `ArtifactStore` (`runs/<run>/jobs/…`, `sources/<run>.tar`) — a local directory or the remote object store |
@@ -153,6 +161,7 @@ The server serves Prometheus metrics at `GET /metrics` (no token, like
 | `quarry_queue_depth{labels}`     | gauge     | queued jobs by required labels, read at scrape |
 | `quarry_job_duration_seconds`    | histogram | claim → terminal result, per attempt           |
 | `quarry_claim_latency_seconds`   | histogram | queued → running                               |
+| `quarry_heartbeat_revocations_total` | counter | attempts revoked after heartbeat silence |
 | `quarry_lease_expirations_total` | counter   | leases the monitor found expired               |
 | `quarry_runners{state}`          | gauge     | runners by state, read at scrape               |
 | `quarry_log_bytes_total`         | counter   | log bytes stored, after the per-attempt cap    |
@@ -162,7 +171,40 @@ A runner exposes `quarry_runner_active_jobs` and
 (compose sets `:9100`). The compose `prometheus` profile scrapes all four
 every 5 s from `deploy/prometheus.yml`; there is no Grafana and no tracing.
 
-## Not yet
+## Operational limits
 
-Artifact retention and GC, `web/`, control-plane HA, a `quarry` CLI
-image.
+The control plane used a single SQLite writer and one scheduler instance.
+Artifact retention and control-plane high availability were outside this
+deployment. Isolated job containers shared a Docker host. Attempt fencing
+protected persisted results, and overlapping containers remained possible
+during partitions.
+
+## Dashboard boundary
+
+The frontend used Vue Router for deep links, PrimeVue for controls,
+Pinia for active retry requests, and typed clients for REST reads and
+mutations. It polled live views only while visible and mounted. Logs
+advanced one attempt-scoped cursor at a time, and the UTF-8 decoder
+carried incomplete sequences across chunks. Retry requests reused the
+same key after ambiguous transport failures. SQLite kept the response
+receipt and state transition in one transaction.
+
+The reference deployment used two loopback listeners. The UI shared an
+origin with a narrow HTTP proxy. Vite installed the gateway in development,
+and the Compose dashboard used the same gateway with static build assets.
+The gateway authenticated the browser with a separate Basic credential,
+checked Host and request origin, rejected cross-origin mutations, and
+allowed only dashboard reads and job retries. It added the backend
+bearer token to the upstream request. The browser received no backend
+token in configuration, storage, or frontend assets. Artifact bytes were
+served as downloads.
+
+Local HTTP and a shared dashboard credential targeted single-user loopback
+development. A shared deployment needed TLS, authenticated per-user
+sessions, authorization, credential rotation and audit attribution. The
+browser gateway did not provide public ingress or worker endpoints.
+
+The dashboard profile built ARM64 and AMD64 from multi-platform images.
+The standalone backend workflow remained available without activating the
+dashboard profile. The default remote artifact image required registry
+access and returned 403 during local checks.

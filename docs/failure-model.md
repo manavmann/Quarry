@@ -61,7 +61,7 @@ that request. See [the retry protocol](protocol.md#post-apijobsidretry-user-api)
 |---|---|---|---|
 | artifact store down | upload retried by the runner, then reported as `infra` → requeued up to `max_attempts` | `failed (infra)` after `max_attempts`, no partial artifacts | `harness/harness_test.go:TestArtifactStoreFailureIsInfra`, `agent/artifacts_test.go:TestAgentArtifactUploadRetriesThenInfra`, `artifact/remote/remote_test.go:TestPutStoreDown` |
 | runner shut down cleanly (SIGTERM) | kills its containers, reports `infra("runner shutting down")` → requeued; re-registering the same name gets the same `runner_id` | job requeued immediately, picked up by any runner | `harness/harness_test.go:TestKillAndRestartAgent`, `agent/agent_test.go:TestAgentShutdownReportsInfra` |
-| runner dies / partitioned mid-job | heartbeats stop; after `QUARRY_LEASE_TTL` (30 s) the monitor requeues as `lost_runner`; another runner claims attempt 2 | ~30–35 s pause, `job.requeued {failure_kind: lost_runner}`, then success | `harness/lease_test.go:TestLostRunnerJobIsReassigned`, `scheduler/monitor_test.go:TestTickRequeuesExpiredLeaseAndFencesTheOldAttempt` |
+| runner dies / partitioned mid-job | heartbeats stop; attempt is revoked after 20 s of silence or lease expiry. Another runner claims attempt 2 | `job.requeued {failure_kind: lost_runner}`, then success | `harness/lease_test.go:TestLostRunnerJobIsReassigned`, `scheduler/monitor_test.go:TestTickRequeuesExpiredLeaseAndFencesTheOldAttempt` |
 | every attempt loses its lease | at the cap the monitor writes `failed(lost_runner)` and cascades | `failed (lost_runner)`, dependents `skipped` | `harness/lease_test.go:TestLostRunnerExhaustsAttempts`, `scheduler/monitor_test.go:TestTickFailsLostRunnerAtMaxAttemptsAndCascades` |
 | lost runner comes back (zombie) | its heartbeat gets `abort`; it kills the container, discards its buffer, sends nothing more, frees the slot. Its late `complete`/logs/artifacts, if any got out first, get 409 | nothing — the newer attempt's result stands | `harness/lease_test.go:TestZombieRunnerAbortsSupersededAttempt`, `agent/agent_test.go:TestAgentAbortDirectiveKillsAndDiscards`, `scheduler/scheduler_test.go:TestCompleteStaleAttemptIsFenced`, `scheduler/scheduler_test.go:TestHeartbeatExtendsOnlyLiveAttempts` |
 | zombie's container finished before its heartbeat | the final log flush and `complete` hit the fence (409); the verdict was already fixed so the flush 409 does not become an abort, `complete` is sent once and not retried | nothing | `agent/agent_test.go:TestAgentLogs409AfterFinishDoesNotSuppressComplete`, `agent/agent_test.go:TestAgentFencedCompleteIsNotRetried` |
@@ -119,12 +119,18 @@ consumer. HTTP fencing, permanent rejections, and job timeouts still apply.
 
 ## Timing
 
-Reassignment latency is lease TTL + up to one monitor tick + the next
-poll: 30 s + 5 s + ~1 s with defaults. Measured on the compose cluster it
-is TTL + ~2 s (`docs/benchmarks.md`, `scripts/bench/runner-loss.sh`).
-Lowering `QUARRY_LEASE_TTL` speeds recovery but a runner that misses that
-many heartbeats (every 5 s) is treated as dead even if it is merely slow;
-its attempt is then wasted work, never a duplicate result.
+The heartbeat sweep ran every second and revoked an attempt after 20
+seconds of silence. Runners heartbeated every five seconds and polled
+for work about every 250 ms. Lease expiry still used the 30-second
+deadline and the lease monitor's own ticker. Both recovery paths
+respected startup grace and fenced the old attempt before requeueing.
+
+The Docker fault suite exercised interrupted heartbeats, network loss,
+stale completion/log/artifact rejection, multiple losses, exhausted
+budget, cancellation during recovery, and a restart with a live Docker
+job. The browser suite killed an actual runner container and observed a
+new worker and attempt through the dashboard. Results and conditions
+were recorded in [the recovery benchmark](benchmarks.md#arm64-heartbeat-silence-trials).
 
 ## Not covered
 
