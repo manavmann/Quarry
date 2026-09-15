@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -41,7 +42,7 @@ var showcaseTables = []showcaseTable{
 	{"events", "run_id = ?2", []string{"created_at"}},
 }
 
-func (s *Store) PlaceShowcaseRun(ctx context.Context, id string, createdAt int64, expected, source string) (err error) {
+func (s *Store) PlaceShowcaseRun(ctx context.Context, id string, createdAt int64, expected, source string, minimum int64) (err error) {
 	if expected != RunSucceeded && expected != RunFailed {
 		return fmt.Errorf("unsupported showcase outcome %q", expected)
 	}
@@ -57,9 +58,9 @@ func (s *Store) PlaceShowcaseRun(ctx context.Context, id string, createdAt int64
 	}
 	return s.Tx(ctx, func(tx *sql.Tx) error {
 		var original int64
-		err := showcaseOutcome(ctx, tx, "", id, expected, &original)
+		err := showcaseOutcome(ctx, tx, "", id, expected, minimum, &original)
 		if errors.Is(err, ErrNotFound) && source != "" {
-			if err := showcaseOutcome(ctx, tx, "legacy.", id, expected, &original); err != nil {
+			if err := showcaseOutcome(ctx, tx, "legacy.", id, expected, minimum, &original); err != nil {
 				return unavailableShowcaseRun(err)
 			}
 			if err := copyShowcaseRun(ctx, tx, id); err != nil {
@@ -81,17 +82,17 @@ func (s *Store) PlaceShowcaseRun(ctx context.Context, id string, createdAt int64
 	})
 }
 
-func showcaseOutcome(ctx context.Context, tx *sql.Tx, schema, id, expected string, created *int64) error {
+func showcaseOutcome(ctx context.Context, tx *sql.Tx, schema, id, expected string, minimum int64, created *int64) error {
 	query := "SELECT created_at, state"
 	hasFailure := "0"
 	if expected == RunFailed {
 		hasFailure = "EXISTS (SELECT 1 FROM " + schema + "jobs WHERE run_id = run.id " +
-			"AND name = 'unit-tests' AND state = 'failed' AND attempt = 1 AND exit_code = 7)"
+			"AND name = 'unit-tests' AND state = 'failed' AND attempt = 1 AND exit_code = 7 AND finished_at - started_at >= ?1)"
 	}
-	query += ", " + hasFailure + " FROM " + schema + "runs AS run WHERE id = ?"
+	query += ", " + hasFailure + " FROM " + schema + "runs AS run WHERE id = ?2"
 	var state string
 	var failure bool
-	err := tx.QueryRowContext(ctx, query, id).Scan(created, &state, &failure)
+	err := tx.QueryRowContext(ctx, query, minimum, id).Scan(created, &state, &failure)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -102,6 +103,56 @@ func showcaseOutcome(ctx context.Context, tx *sql.Tx, schema, id, expected strin
 		return ErrShowcaseRunUnavailable
 	}
 	return nil
+}
+
+func (s *Store) RetireShortShowcaseRun(ctx context.Context, id, name string, minimum int64, backup string) error {
+	const shortFailure = `SELECT EXISTS (
+		SELECT 1 FROM runs AS r JOIN jobs AS j ON j.run_id = r.id
+		WHERE r.id = ? AND r.state = 'failed'
+		  AND substr(r.pipeline_yaml, 1, instr(r.pipeline_yaml, char(10)) - 1)
+		      IN ('name: ' || ?2, 'name: ' || json_quote(?2))
+		  AND j.name = 'unit-tests' AND j.state = 'failed' AND j.attempt = 1
+		  AND j.exit_code = 7 AND j.finished_at - j.started_at < ?3)`
+	var eligible bool
+	if err := s.db.QueryRowContext(ctx, shortFailure, id, name, minimum).Scan(&eligible); err != nil || !eligible {
+		return err
+	}
+	if err := s.backupShowcase(ctx, backup); err != nil {
+		return err
+	}
+	return s.Tx(ctx, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, shortFailure, id, name, minimum).Scan(&eligible); err != nil || !eligible {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM idempotency_records WHERE job_id IN (SELECT id FROM jobs WHERE run_id = ?)", id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM events WHERE run_id = ?", id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, "DELETE FROM runs WHERE id = ?", id)
+		return err
+	})
+}
+
+func (s *Store) backupShowcase(ctx context.Context, backup string) error {
+	if _, err := os.Stat(backup); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	file, err := os.CreateTemp(filepath.Dir(backup), ".showcase-*.db")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	if err := file.Close(); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, "VACUUM INTO ?", file.Name()); err != nil {
+		return fmt.Errorf("backup showcase database: %w", err)
+	}
+	return os.Rename(file.Name(), backup)
 }
 
 func unavailableShowcaseRun(err error) error {

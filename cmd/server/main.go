@@ -129,10 +129,17 @@ func main() {
 	// request_id, run_id, job_id, attempt and runner_id where they apply.
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("component", "server")
 	var err error
-	if len(os.Args) > 1 && os.Args[1] == "showcase-run" {
-		err = showcaseRun(os.Args[2:])
-		if errors.Is(err, store.ErrShowcaseRunUnavailable) {
-			os.Exit(2)
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "showcase-run":
+			err = showcaseRun(os.Args[2:])
+			if errors.Is(err, store.ErrShowcaseRunUnavailable) {
+				os.Exit(2)
+			}
+		case "showcase-fixtures":
+			err = writeShowcaseFixtures(os.Stdout, os.Args[2:])
+		default:
+			err = run(logger)
 		}
 	} else {
 		err = run(logger)

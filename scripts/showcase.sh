@@ -54,35 +54,11 @@ go build -o bin/quarry ./cmd/quarry
 
 seed() {
   fixtures=$(mktemp -d "$runtime/pipelines.XXXXXX")
-  cat > "$fixtures/pipeline.yml" <<PIPELINE
-name: $1
-jobs:
-  - name: build
-    image: alpine:3.20
-    steps:
-      - echo "Assembling release bundle"
-      - |
-        mkdir -p dist; printf 'manifest: verified\\n' > dist/manifest.txt
-    artifacts: [dist/manifest.txt]
-  - name: unit-tests
-    image: alpine:3.20
-    needs: [build]
-    steps:
-      - echo "Running unit checks"
-      - $2
-      - echo "Unit checks passed"
-  - name: lint
-    image: alpine:3.20
-    needs: [build]
-    steps:
-      - echo "Checking source and configuration"
-  - name: publish
-    image: alpine:3.20
-    needs: [unit-tests, lint]
-    steps:
-      - echo "Release checks passed"
-      - $3
-PIPELINE
+  compose exec -T server server showcase-fixtures "$1" > "$fixtures/pipeline.yml"
+  git init -q -b "$2" "$fixtures"
+  git -C "$fixtures" add pipeline.yml
+  git -C "$fixtures" -c user.name="Quarry fixture" -c user.email="quarry@localhost" \
+    -c commit.gpgSign=false commit -qm "Prepare showcase fixture"
   bin/quarry run -C "$fixtures" -f "$fixtures/pipeline.yml"
 }
 
@@ -91,34 +67,35 @@ place_run() {
 }
 
 save_run() {
-  printf '%s\n' "$2" > "${1}.$$"
+  printf '%s\n' "$2" "$3" > "${1}.$$"
   mv -f "${1}.$$" "$1"
 }
 
 place_fixture() {
   slot=$1
-  offset=$2
-  outcome=$3
-  shift 3
+  branch=$2
   marker="$runtime/showcase-september/$slot"
+  previous=""
 
   if [ "$mode" != --seed-only ]; then
     if [ -s "$marker" ]; then
-      run=$(cat "$marker")
-      # A prior invocation may have left this fixture running.
+      run=$(sed -n '1p' "$marker")
+      previous=$(sed -n '2p' "$marker")
       bin/quarry watch "$run" >/dev/null || true
-      if place_run "$run" "$offset" "$outcome"; then
+      if place_run "$slot" "$run" "" "$previous"; then
+        save_run "$marker" "$run" ""
         printf '%s\n' "$run"
         return
       else
         status=$?
         [ "$status" -eq 2 ] || return "$status"
+        previous="${previous:-$run}"
       fi
     elif [ -s "$runtime/showcase.seeded" ]; then
       run=$(sed -n "${slot}p" "$runtime/showcase.seeded")
       if [ -n "$run" ]; then
-        if place_run "$run" "$offset" "$outcome" "$legacy_db"; then
-          save_run "$marker" "$run"
+        if place_run "$slot" "$run" "$legacy_db"; then
+          save_run "$marker" "$run" ""
           printf '%s\n' "$run"
           return
         else
@@ -130,18 +107,28 @@ place_fixture() {
   fi
 
   docker image inspect alpine:3.20 >/dev/null 2>&1 || docker pull -q alpine:3.20 >&2
-  run=$(seed "$@")
-  save_run "$marker" "$run"
+  run=$(seed "$slot" "$branch")
+  save_run "$marker" "$run" "$previous"
   bin/quarry watch "$run" >/dev/null || true
-  place_run "$run" "$offset" "$outcome"
+  place_run "$slot" "$run" "" "$previous"
+  save_run "$marker" "$run" ""
   printf '%s\n' "$run"
 }
 
-place_fixture 1 0s succeeded "Publish toolchain" true true >/dev/null
-place_fixture 2 28h25m succeeded "Verify main branch" true true >/dev/null
-fail=$(place_fixture 3 48h2m failed "Release candidate" \
-  'test "$QUARRY_ATTEMPT" -gt 1 || { echo "Unit check failed on attempt one"; exit 7; }' true)
-place_fixture 4 48h7m succeeded "Package Linux release" true 'sleep 12' >/dev/null
+plan=$(compose exec -T server server showcase-fixtures)
+fail=""
+while read -r slot branch; do
+  placed=$(place_fixture "$slot" "$branch" </dev/null)
+  if [ "$slot" -eq 3 ]; then
+    fail=$placed
+  fi
+done <<PLAN
+$plan
+PLAN
+if [ -z "$fail" ]; then
+  printf 'Release candidate fixture is missing.\n' >&2
+  exit 1
+fi
 printf 'Walkthrough: Overview, Pipeline runs, Release candidate (%s), unit-tests, Retry job, Logs, Workers.\n' "$fail"
 
 if [ "$mode" = --dev ]; then

@@ -19,6 +19,7 @@ func TestPlaceShowcaseRunCopiesOnlySelectedTimeline(t *testing.T) {
 	defer source.Close()
 	err = source.Tx(ctx, func(tx *sql.Tx) error {
 		run := newRun("release")
+		run.PipelineYAML = "name: Release candidate\njobs: []\n"
 		run.State, run.CreatedAt, run.StartedAt, run.FinishedAt = RunFailed, original, original+23, original+1500
 		unrelated := newRun("unrelated")
 		unrelated.CreatedAt = original
@@ -44,11 +45,14 @@ func TestPlaceShowcaseRunCopiesOnlySelectedTimeline(t *testing.T) {
 	}
 
 	demo, _ := openTemp(t)
-	if err := demo.PlaceShowcaseRun(ctx, "release", scheduled, RunSucceeded, sourcePath); !errors.Is(err, ErrShowcaseRunUnavailable) {
+	if err := demo.PlaceShowcaseRun(ctx, "release", scheduled, RunSucceeded, sourcePath, 0); !errors.Is(err, ErrShowcaseRunUnavailable) {
 		t.Fatalf("unexpected outcome error: %v", err)
 	}
+	if err := demo.PlaceShowcaseRun(ctx, "release", scheduled, RunFailed, sourcePath, 4_000); !errors.Is(err, ErrShowcaseRunUnavailable) {
+		t.Fatalf("short attempt should need replacement: %v", err)
+	}
 	for _, from := range []string{sourcePath, ""} {
-		if err := demo.PlaceShowcaseRun(ctx, "release", scheduled, RunFailed, from); err != nil {
+		if err := demo.PlaceShowcaseRun(ctx, "release", scheduled, RunFailed, from, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -78,5 +82,27 @@ func TestPlaceShowcaseRunCopiesOnlySelectedTimeline(t *testing.T) {
 	unchanged, err := source.GetRun(ctx, source.Reader(), run.ID)
 	if err != nil || unchanged.CreatedAt != original || unchanged.FinishedAt != original+1500 {
 		t.Fatalf("original run = %+v, %v", unchanged, err)
+	}
+	backupPath := filepath.Join(t.TempDir(), "previous.db")
+	for range 2 {
+		if err := demo.RetireShortShowcaseRun(ctx, run.ID, "Release candidate", 4_000, backupPath); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := demo.GetRun(ctx, demo.Reader(), run.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("obsolete showcase run remained: %v", err)
+	}
+	events, err = demo.ListEvents(ctx, demo.Reader(), run.ID, 0, 10)
+	if err != nil || len(events) != 0 {
+		t.Fatalf("obsolete showcase events = %+v, %v", events, err)
+	}
+	archive, err := Open(ctx, backupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	preserved, err := archive.GetRun(ctx, archive.Reader(), run.ID)
+	if err != nil || *preserved != run {
+		t.Fatalf("backed-up fixture = %+v, %v", preserved, err)
 	}
 }
